@@ -12,13 +12,23 @@ import android.content.Context;
 import android.view.View;
 import android.view.ViewGroup;
 
+import android.content.res.ColorStateList;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.RippleDrawable;
+
 import androidx.annotation.Keep;
+import androidx.core.graphics.ColorUtils;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.CookiegramDrawerConfig;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.TLRPC;
@@ -37,6 +47,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 
 public class DrawerLayoutAdapter extends RecyclerListView.SelectionAdapter {
+    private DrawerActionCell archiveCell;
 
     private Context mContext;
     private DrawerLayoutContainer mDrawerLayoutContainer;
@@ -131,6 +142,9 @@ public class DrawerLayoutAdapter extends RecyclerListView.SelectionAdapter {
             case 2:
                 view = new DividerCell(mContext);
                 break;
+            case 7:
+                view = new EmptyCell(mContext, AndroidUtilities.dp(12));
+                break;
             case 3:
                 view = new DrawerActionCell(mContext);
                 break;
@@ -165,11 +179,26 @@ public class DrawerLayoutAdapter extends RecyclerListView.SelectionAdapter {
                 }
                 items.get(position).bind(drawerActionCell);
                 drawerActionCell.setPadding(0, 0, 0, 0);
+                drawerActionCell.setAlpha(1f);
+                final boolean isArchive = items.get(position).id == 21;
+                if (isArchive) {
+                    archiveCell = drawerActionCell;
+                } else if (archiveCell == drawerActionCell) {
+                    archiveCell = null;
+                }
+                drawerActionCell.setBadge(isArchive ? MessagesStorage.getInstance(UserConfig.selectedAccount).getArchiveUnreadCount() : 0);
                 break;
             }
             case 4: {
                 DrawerUserCell drawerUserCell = (DrawerUserCell) holder.itemView;
-                drawerUserCell.setAccount(accountNumbers.get(position - 2));
+                final int index = position - 2;
+                drawerUserCell.setAccount(accountNumbers.get(index));
+                final boolean hasAddRow = accountNumbers.size() < UserConfig.MAX_ACCOUNT_COUNT;
+                drawerUserCell.setBackground(createAccountCardBackground(index == 0, index == accountNumbers.size() - 1 && !hasAddRow, accountNumbers.get(index) == UserConfig.selectedAccount));
+                break;
+            }
+            case 5: {
+                holder.itemView.setBackground(createAccountCardBackground(accountNumbers.isEmpty(), true, false));
                 break;
             }
         }
@@ -191,11 +220,11 @@ public class DrawerLayoutAdapter extends RecyclerListView.SelectionAdapter {
                     if (i == accountNumbers.size()){
                         return 5;
                     } else if (i == accountNumbers.size() + 1) {
-                        return 2;
+                        return 7;
                     }
                 } else {
                     if (i == accountNumbers.size()) {
-                        return 2;
+                        return 7;
                     }
                 }
             }
@@ -246,42 +275,85 @@ public class DrawerLayoutAdapter extends RecyclerListView.SelectionAdapter {
         if (!UserConfig.getInstance(UserConfig.selectedAccount).isClientActivated()) {
             return;
         }
-        int newGroupIcon = R.drawable.msg_groups;
-        int contactsIcon = R.drawable.msg_contacts;
-        int callsIcon = R.drawable.msg_calls;
-        int savedIcon = R.drawable.msg_saved;
-        int settingsIcon = R.drawable.msg_settings_old;
-        int helpIcon = R.drawable.msg_help;
-        UserConfig me = UserConfig.getInstance(UserConfig.selectedAccount);
-        boolean showDivider = false;
-        items.add(new Item(16, LocaleController.getString(R.string.MyProfile), R.drawable.left_status_profile));
-//        if (MessagesController.getInstance(UserConfig.selectedAccount).storiesEnabled()) {
-//            items.add(new Item(17, LocaleController.getString(R.string.ProfileStories), R.drawable.msg_menu_stories));
-//            showDivider = true;
-//        }
-        showDivider = true;
+        final ArrayList<CookiegramDrawerConfig.Entry> entries = CookiegramDrawerConfig.load();
+        boolean profileVisible = false;
+        for (int i = 0; i < entries.size(); i++) {
+            CookiegramDrawerConfig.Entry entry = entries.get(i);
+            if (entry.id == 16 && !entry.hidden) {
+                profileVisible = true;
+                break;
+            }
+        }
+        // mini apps (attach menu bots) go right after "My Profile", or on top if that item is hidden
+        if (!profileVisible) {
+            addMenuBotItems();
+        }
+        for (int i = 0; i < entries.size(); i++) {
+            CookiegramDrawerConfig.Entry entry = entries.get(i);
+            if (entry.isDivider()) {
+                if (!items.isEmpty() && items.get(items.size() - 1) != null) {
+                    items.add(null); // divider
+                }
+                continue;
+            }
+            if (entry.hidden) {
+                continue;
+            }
+            items.add(new Item(entry.id, LocaleController.getString(CookiegramDrawerConfig.titleRes(entry.id)), CookiegramDrawerConfig.iconRes(entry.id)));
+            if (entry.id == 16) {
+                addMenuBotItems();
+            }
+        }
+        while (!items.isEmpty() && items.get(items.size() - 1) == null) {
+            items.remove(items.size() - 1);
+        }
+    }
+
+    /** Updates only the unread counter of the archive row; no adapter notification, so no item animation. */
+    public void updateArchiveBadge() {
+        if (archiveCell != null) {
+            archiveCell.setBadge(MessagesStorage.getInstance(UserConfig.selectedAccount).getArchiveUnreadCount());
+        }
+    }
+
+    /** Rounded "card" behind the account rows: only the first/last row get the big corners. */
+    private static Drawable createAccountCardBackground(boolean top, boolean bottom, boolean selected) {
+        final float big = AndroidUtilities.dp(18);
+        final float small = AndroidUtilities.dp(4);
+        final float t = top ? big : small;
+        final float b = bottom ? big : small;
+        final float[] radii = {t, t, t, t, b, b, b, b};
+        final int textColor = Theme.getColor(Theme.key_chats_menuItemText);
+
+        GradientDrawable card = new GradientDrawable();
+        card.setColor(ColorUtils.setAlphaComponent(textColor, 18));
+        card.setCornerRadii(radii);
+        Drawable content = card;
+        if (selected) {
+            GradientDrawable pill = new GradientDrawable();
+            pill.setColor(Theme.isCurrentThemeDark() ? ColorUtils.setAlphaComponent(textColor, 30) : (Theme.getColor(Theme.key_chats_menuBackground) | 0xff000000));
+            pill.setCornerRadius(AndroidUtilities.dp(14));
+            LayerDrawable layers = new LayerDrawable(new Drawable[]{card, pill});
+            layers.setLayerInset(1, AndroidUtilities.dp(6), AndroidUtilities.dp(2), AndroidUtilities.dp(6), AndroidUtilities.dp(2));
+            content = layers;
+        }
+        GradientDrawable mask = new GradientDrawable();
+        mask.setColor(0xffffffff);
+        mask.setCornerRadii(radii);
+        RippleDrawable ripple = new RippleDrawable(ColorStateList.valueOf(Theme.getColor(Theme.key_listSelector)), content, mask);
+        return new InsetDrawable(ripple, AndroidUtilities.dp(8), 0, AndroidUtilities.dp(8), 0);
+    }
+
+    private void addMenuBotItems() {
         TLRPC.TL_attachMenuBots menuBots = MediaDataController.getInstance(UserConfig.selectedAccount).getAttachMenuBots();
         if (menuBots != null && menuBots.bots != null) {
             for (int i = 0; i < menuBots.bots.size(); i++) {
                 TLRPC.TL_attachMenuBot bot = menuBots.bots.get(i);
                 if (bot.show_in_side_menu) {
                     items.add(new Item(bot));
-                    showDivider = true;
                 }
             }
         }
-        if (showDivider) {
-            items.add(null); // divider
-        }
-        items.add(new Item(2, LocaleController.getString(R.string.NewGroup), newGroupIcon));
-        //items.add(new Item(3, LocaleController.getString(R.string.NewSecretChat), newSecretIcon));
-        //items.add(new Item(4, LocaleController.getString(R.string.NewChannel), newChannelIcon));
-        items.add(new Item(6, LocaleController.getString(R.string.Contacts), contactsIcon));
-        items.add(new Item(10, LocaleController.getString(R.string.Calls), callsIcon));
-        items.add(new Item(11, LocaleController.getString(R.string.SavedMessages), savedIcon));
-        items.add(new Item(8, LocaleController.getString(R.string.Settings), settingsIcon));
-        items.add(null); // divider
-        items.add(new Item(13, LocaleController.getString(R.string.TelegramFeatures), helpIcon));
     }
 
     public boolean click(View view, int position) {

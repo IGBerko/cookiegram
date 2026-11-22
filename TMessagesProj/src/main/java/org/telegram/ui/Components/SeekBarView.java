@@ -43,6 +43,7 @@ import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.Utilities;
+import org.telegram.utils.settings.SharedSettings;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Adapters.FiltersView;
 import org.telegram.ui.DialogsActivity;
@@ -107,6 +108,7 @@ public class SeekBarView extends FrameLayout {
         super(context);
         this.resourcesProvider = resourcesProvider;
         setWillNotDraw(false);
+        md3 = SharedSettings.md3(SharedSettings.md3Slider);
         innerPaint1 = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         outerPaint1 = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -451,6 +453,9 @@ public class SeekBarView extends FrameLayout {
         float left = selectorWidth / 2f, right = getMeasuredWidth() - selectorWidth / 2;
         float top = centerY - AndroidUtilities.dp(lineWidthDp) / 2f, bottom = centerY + AndroidUtilities.dp(lineWidthDp) / 2f;
 
+        if (md3 && !twoSided) {
+            drawMd3Track(canvas, thumbX, centerY, left, right);
+        } else {
         rect.set(left, top, right, bottom);
         drawProgressBar(canvas, rect, innerPaint1);
         if (bufferedProgress > 0) {
@@ -479,8 +484,9 @@ public class SeekBarView extends FrameLayout {
                 drawProgressBar(canvas, rect, outerPaint1);
             }
         }
+        }
 
-        if (hoverDrawable != null) {
+        if (hoverDrawable != null && !md3) {
             int dx = thumbX + selectorWidth / 2 - AndroidUtilities.dp(16);
             int dy = y + thumbSize / 2 - AndroidUtilities.dp(16);
             hoverDrawable.setBounds(dx, dy, dx + AndroidUtilities.dp(32), dy + AndroidUtilities.dp(32));
@@ -516,6 +522,7 @@ public class SeekBarView extends FrameLayout {
             }
         }
 
+        if (!(md3 && !twoSided)) {
         if (transitionProgress < 1f) {
             final float oldCircleProgress = 1f - Easings.easeInQuad.getInterpolation(Math.min(1f, transitionProgress * 3f));
             final float newCircleProgress = Easings.easeOutQuad.getInterpolation(transitionProgress);
@@ -526,11 +533,119 @@ public class SeekBarView extends FrameLayout {
         } else {
             canvas.drawCircle(thumbX + selectorWidth / 2, y + thumbSize / 2, currentRadius, outerPaint1);
         }
+        }
 
         drawTimestampLabel(canvas);
 
         if (needInvalidate) {
             postInvalidateOnAnimation();
+        }
+    }
+
+    // ---- Material 3 slider: thick rounded track with gaps around a vertical "handle" ----
+    private boolean md3;
+    private final Path md3Path = new Path();
+    private final RectF md3Rect = new RectF();
+    private final float[] md3Radii = new float[8];
+
+    public void setMd3Style(boolean value) {
+        if (md3 != value) {
+            md3 = value;
+            invalidate();
+        }
+    }
+
+    private void drawMd3Segment(Canvas canvas, float l, float t, float r, float b, float leftRadius, float rightRadius, Paint paint) {
+        if (r - l < 1f) {
+            return;
+        }
+        md3Radii[0] = md3Radii[1] = md3Radii[6] = md3Radii[7] = leftRadius;
+        md3Radii[2] = md3Radii[3] = md3Radii[4] = md3Radii[5] = rightRadius;
+        md3Rect.set(l, t, r, b);
+        md3Path.rewind();
+        md3Path.addRoundRect(md3Rect, md3Radii, Path.Direction.CW);
+        canvas.drawPath(md3Path, paint);
+    }
+
+    // wavy active part (Material 3 Expressive): animated while the track is playing, flat while dragging
+    private boolean waveAnimated;
+    private float wavePhase;
+    private long waveLastTime;
+    private final Path wavePath = new Path();
+    private final Paint wavePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    public void setWaveAnimated(boolean value) {
+        if (waveAnimated != value) {
+            waveAnimated = value;
+            waveLastTime = 0;
+            invalidate();
+        }
+    }
+
+    private void drawMd3Track(Canvas canvas, int thumbX, float centerY, float left, float right) {
+        final float stroke = AndroidUtilities.dp(4);
+        final float handleWidth = AndroidUtilities.dp(pressed ? 2 : 4);
+        final float handleHeight = AndroidUtilities.dp(28);
+        final float gap = AndroidUtilities.dp(6);
+        final float handleX = left + thumbX;
+        final float activeEnd = Math.max(left, handleX - handleWidth / 2f - gap);
+        final float inactiveStart = Math.min(right, handleX + handleWidth / 2f + gap);
+        final float top = centerY - stroke / 2f;
+        final float bottom = centerY + stroke / 2f;
+
+        // inactive + buffered: straight rounded lines
+        innerPaint1.setColor(getThemedColor(Theme.key_player_progressBackground));
+        drawMd3Segment(canvas, inactiveStart, top, right, bottom, stroke / 2f, stroke / 2f, innerPaint1);
+        if (bufferedProgress > 0) {
+            final float bufferedEnd = left + bufferedProgress * (right - left);
+            innerPaint1.setColor(getThemedColor(Theme.key_player_progressCachedBackground));
+            drawMd3Segment(canvas, inactiveStart, top, Math.max(inactiveStart, bufferedEnd), bottom, stroke / 2f, stroke / 2f, innerPaint1);
+        }
+
+        // active: sine wave, drawn as a rounded stroke
+        if (activeEnd - left > 1f) {
+            final float amplitude = (pressed || !waveAnimated) ? 0f : AndroidUtilities.dp(3);
+            final float wavelength = AndroidUtilities.dp(28);
+            final float step = AndroidUtilities.dp(2);
+            wavePaint.setStyle(Paint.Style.STROKE);
+            wavePaint.setStrokeCap(Paint.Cap.ROUND);
+            wavePaint.setStrokeWidth(stroke);
+            wavePaint.setColor(outerPaint1.getColor());
+            wavePath.rewind();
+            final float twoPi = (float) (Math.PI * 2);
+            for (float x = left; ; x += step) {
+                final float px = Math.min(x, activeEnd);
+                // fade the wave in over the first wavelength so the start of the line is flat and round
+                final float envelope = Math.min(1f, (px - left) / wavelength);
+                final float py = centerY + (float) Math.sin((px - left) / wavelength * twoPi - wavePhase) * amplitude * envelope;
+                if (px == left) {
+                    wavePath.moveTo(px, py);
+                } else {
+                    wavePath.lineTo(px, py);
+                }
+                if (px >= activeEnd) {
+                    break;
+                }
+            }
+            canvas.drawPath(wavePath, wavePaint);
+        }
+
+        // handle: vertical rounded bar
+        md3Rect.set(handleX - handleWidth / 2f, centerY - handleHeight / 2f, handleX + handleWidth / 2f, centerY + handleHeight / 2f);
+        canvas.drawRoundRect(md3Rect, handleWidth / 2f, handleWidth / 2f, outerPaint1);
+
+        if (waveAnimated && !pressed) {
+            final long now = SystemClock.uptimeMillis();
+            if (waveLastTime != 0) {
+                wavePhase += (now - waveLastTime) / 1000f * 5.2f;
+                if (wavePhase > Math.PI * 2000) {
+                    wavePhase = 0;
+                }
+            }
+            waveLastTime = now;
+            postInvalidateOnAnimation();
+        } else {
+            waveLastTime = 0;
         }
     }
 

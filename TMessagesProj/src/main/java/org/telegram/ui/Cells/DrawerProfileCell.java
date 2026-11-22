@@ -13,6 +13,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import org.telegram.ui.DialogsActivity;
 import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
@@ -20,9 +21,11 @@ import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
+import android.content.res.ColorStateList;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.text.TextUtils;
 import android.os.Build;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -49,6 +52,8 @@ import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
+import org.telegram.ui.LaunchActivity;
+import org.telegram.ui.ProxyListActivity;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.DrawerLayoutContainer;
@@ -79,6 +84,7 @@ public class DrawerProfileCell extends FrameLayout implements NotificationCenter
     private TextView phoneTextView;
     private ImageView shadowView;
     private ImageView arrowView;
+    private ImageView shieldView;
     private RLottieImageView darkThemeView;
     private static RLottieDrawable sunDrawable;
     private boolean updateRightDrawable = true;
@@ -114,8 +120,8 @@ public class DrawerProfileCell extends FrameLayout implements NotificationCenter
         addView(shadowView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 70, Gravity.LEFT | Gravity.BOTTOM));
 
         avatarImageView = new BackupImageView(context);
-        avatarImageView.getImageReceiver().setRoundRadius(AndroidUtilities.dp(32));
-        addView(avatarImageView, LayoutHelper.createFrame(64, 64, Gravity.LEFT | Gravity.BOTTOM, 16, 0, 0, 67));
+        avatarImageView.getImageReceiver().setRoundRadius(AndroidUtilities.dp(36));
+        addView(avatarImageView, LayoutHelper.createFrame(72, 72, Gravity.LEFT | Gravity.BOTTOM, 16, 0, 0, 67));
 
         nameTextView = new SimpleTextView(context) {
             @Override
@@ -213,7 +219,7 @@ public class DrawerProfileCell extends FrameLayout implements NotificationCenter
         darkThemeView.setFocusable(true);
         darkThemeView.setBackground(Theme.createCircleSelectorDrawable(Theme.getColor(Theme.key_dialogButtonSelector), 0, 0));
         sunDrawable.beginApplyLayerColors();
-        int color = Theme.getColor(Theme.key_chats_menuName);
+        int color = getButtonColor();
         sunDrawable.setLayerColor("Sunny.**", color);
         sunDrawable.setLayerColor("Path 6.**", color);
         sunDrawable.setLayerColor("Path.**", color);
@@ -229,10 +235,10 @@ public class DrawerProfileCell extends FrameLayout implements NotificationCenter
             darkThemeView.playAnimation();
         }
         darkThemeView.setOnClickListener(v -> {
-            if (switchingTheme) {
+            if (DialogsActivity.switchingTheme) {
                 return;
             }
-            switchingTheme = true;
+            DialogsActivity.switchingTheme = true;
             SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("themeconfig", Activity.MODE_PRIVATE);
             String dayThemeName = preferences.getString("lastDayTheme", "Blue");
             if (Theme.getTheme(dayThemeName) == null || Theme.getTheme(dayThemeName).isDark()) {
@@ -277,7 +283,23 @@ public class DrawerProfileCell extends FrameLayout implements NotificationCenter
             }
             return false;
         });
-        addView(darkThemeView, LayoutHelper.createFrame(48, 48, Gravity.RIGHT | Gravity.BOTTOM, 0, 0, 6, 90));
+        addView(darkThemeView, LayoutHelper.createFrame(40, 40, Gravity.RIGHT | Gravity.BOTTOM, 0, 0, 12, 98));
+
+        // round "proxy" button to the left of the day/night one
+        shieldView = new ImageView(context);
+        shieldView.setScaleType(ImageView.ScaleType.CENTER);
+        shieldView.setImageResource(R.drawable.cookiegram_shield_filled);
+        shieldView.setContentDescription(LocaleController.getString(R.string.ProxySettings));
+        shieldView.setOnClickListener(v -> {
+            if (LaunchActivity.instance != null) {
+                LaunchActivity.instance.presentFragment(new ProxyListActivity());
+                if (drawerLayoutContainer != null) {
+                    drawerLayoutContainer.closeDrawer(false);
+                }
+            }
+        });
+        addView(shieldView, LayoutHelper.createFrame(40, 40, Gravity.RIGHT | Gravity.BOTTOM, 0, 0, 60, 98));
+        applyRoundButtons();
 
         if (Theme.getEventType() == 0) {
             snowflakesEffect = new SnowflakesEffect(0);
@@ -557,7 +579,7 @@ public class DrawerProfileCell extends FrameLayout implements NotificationCenter
             currentColor = color;
             shadowView.getDrawable().setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.MULTIPLY));
         }
-        color = Theme.getColor(Theme.key_chats_menuName);
+        color = getButtonColor();
         if (currentMoonColor == null || currentMoonColor != color) {
             currentMoonColor = color;
             sunDrawable.beginApplyLayerColors();
@@ -720,7 +742,8 @@ public class DrawerProfileCell extends FrameLayout implements NotificationCenter
         }
         animatedStatus.setColor(Theme.getColor(Theme.isCurrentThemeDark() ? Theme.key_chats_verifiedBackground : Theme.key_chats_menuPhoneCats));
         status.setColor(Theme.getColor(Theme.isCurrentThemeDark() ? Theme.key_chats_verifiedBackground : Theme.key_chats_menuPhoneCats));
-        phoneTextView.setText(PhoneFormat.getInstance().format("+" + user.phone));
+        final String username = UserObject.getPublicUsername(user);
+        phoneTextView.setText(!TextUtils.isEmpty(username) ? "@" + username : PhoneFormat.getInstance().format("+" + user.phone));
         AvatarDrawable avatarDrawable = new AvatarDrawable(user);
         avatarDrawable.setColor(Theme.getColor(Theme.key_avatar_backgroundInProfileBlue));
         avatarImageView.setForUserOrChat(user, avatarDrawable);
@@ -738,7 +761,33 @@ public class DrawerProfileCell extends FrameLayout implements NotificationCenter
         return backgroundKey;
     }
 
+    /** Accent colour for the round header buttons; white-ish on themes that paint the header with a colour. */
+    private int getButtonColor() {
+        final boolean colouredHeader = Theme.hasThemeKey(Theme.key_chats_menuTopBackground) && Theme.getColor(Theme.key_chats_menuTopBackground) != 0;
+        return Theme.getColor(colouredHeader ? Theme.key_chats_menuName : Theme.key_chats_actionBackground);
+    }
+
+    private Drawable createRoundButtonBackground() {
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor((getButtonColor() & 0x00ffffff) | 0x33000000);
+        GradientDrawable mask = new GradientDrawable();
+        mask.setShape(GradientDrawable.OVAL);
+        mask.setColor(0xffffffff);
+        return new RippleDrawable(ColorStateList.valueOf(Theme.getColor(Theme.key_listSelector)), circle, mask);
+    }
+
+    private void applyRoundButtons() {
+        if (shieldView == null || darkThemeView == null) {
+            return;
+        }
+        shieldView.setColorFilter(new PorterDuffColorFilter(getButtonColor(), PorterDuff.Mode.SRC_IN));
+        shieldView.setBackground(createRoundButtonBackground());
+        darkThemeView.setBackground(createRoundButtonBackground());
+    }
+
     public void updateColors() {
+        applyRoundButtons();
         if (snowflakesEffect != null) {
             snowflakesEffect.updateColors();
         }

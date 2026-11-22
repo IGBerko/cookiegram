@@ -108,6 +108,7 @@ import org.telegram.messenger.BotForumHelper;
 import org.telegram.messenger.BotInlineKeyboard;
 import org.telegram.messenger.ChatMessageSharedResources;
 import org.telegram.messenger.ChatObject;
+import org.telegram.messenger.CookiegramBadges;
 import org.telegram.utils.code.highlight.CodeHighlighting;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
@@ -567,6 +568,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         }
 
         default void didPressExtendedMediaPreview(ChatMessageCell cell, TL_keyboard.KeyboardInlineButton button) {
+        }
+
+        default void didPressCookiegramBadge(ChatMessageCell cell, CookiegramBadges.Badge badge) {
         }
 
         default void didPressUserStatus(ChatMessageCell cell, TLRPC.User user, TLRPC.Document document, String giftSlug) {
@@ -1778,6 +1782,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private TLRPC.FileLocation currentPhoto;
     private String currentNameString;
     private Object currentNameStatus;
+    private CookiegramBadges.Badge currentNameBadge;
     private long currentNameBotVerificationId;
     private String nameStatusSlug;
     public AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable currentNameStatusDrawable;
@@ -2274,7 +2279,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         } else if (event.getAction() == MotionEvent.ACTION_UP || event.getAction() == MotionEvent.ACTION_CANCEL) {
             if (event.getAction() == MotionEvent.ACTION_UP && nameStatusPressed) {
                 if (delegate != null) {
-                    if (currentUser != null) {
+                    if (currentNameBadge != null) {
+                        delegate.didPressCookiegramBadge(this, currentNameBadge);
+                        invalidateOutbounds();
+                    } else if (currentUser != null) {
                         TLRPC.Document document = null;
                         if (currentNameStatusDrawable.getDrawable() instanceof AnimatedEmojiDrawable) {
                             document = ((AnimatedEmojiDrawable) currentNameStatusDrawable.getDrawable()).getDocument();
@@ -18930,6 +18938,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
 
             currentNameStatus = null;
+            currentNameBadge = null;
             nameStatusSlug = null;
             currentNameBotVerificationId = 0;
             if (messageObject.customName != null) {
@@ -19816,7 +19825,26 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         return "DELETED";
     }
 
+    private CookiegramBadges.Badge getAuthorCookiegramBadge() {
+        if (currentUser != null) {
+            return CookiegramBadges.get(currentUser.id);
+        } else if (currentChat != null) {
+            if (currentMessageObject != null && (currentMessageObject.getDialogId() != UserObject.REPLY_BOT) && currentChat.signature_profiles) {
+                // from_id: user id (>0) or -chat id (<0), same key convention as badges.json
+                return CookiegramBadges.get(DialogObject.getPeerDialogId(currentMessageObject.messageOwner.from_id));
+            }
+            return CookiegramBadges.get(-currentChat.id);
+        }
+        return null;
+    }
+
     private Object getAuthorStatus() {
+        // Cookiegram badge takes the emoji-status slot next to the name
+        final CookiegramBadges.Badge cookiegramBadge = getAuthorCookiegramBadge();
+        if (cookiegramBadge != null) {
+            currentNameBadge = cookiegramBadge;
+            return cookiegramBadge.emojiId;
+        }
         if (currentUser != null) {
             Long emojiStatusId = UserObject.getEmojiStatusDocumentId(currentUser);
             if (emojiStatusId != null) {

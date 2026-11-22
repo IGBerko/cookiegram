@@ -355,6 +355,7 @@ public class ApplicationLoader extends Application {
         LauncherIconController.tryFixLauncherIconIfNeeded();
         ProxyRotationController.init();
         CookiegramBadges.init();
+        CookiegramUpdater.init();
 
 
         //if (BuildConfig.DEBUG_PRIVATE_VERSION) {

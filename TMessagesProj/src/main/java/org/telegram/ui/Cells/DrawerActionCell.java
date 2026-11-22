@@ -12,7 +12,11 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
+import android.graphics.Paint;
 import android.graphics.RectF;
+import android.text.TextPaint;
+
+import androidx.core.graphics.ColorUtils;
 import android.text.SpannableStringBuilder;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -45,6 +49,9 @@ public class DrawerActionCell extends FrameLayout {
     private int currentId;
     private RectF rect = new RectF();
     private boolean currentError;
+    private int badgeCount;
+    private final Paint badgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint badgeTextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
 
     public DrawerActionCell(Context context) {
         super(context);
@@ -67,6 +74,9 @@ public class DrawerActionCell extends FrameLayout {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
+        if (badgeCount > 0) {
+            drawBadge(canvas);
+        }
 
         boolean redError = currentError;
         boolean error = currentError;
@@ -110,6 +120,31 @@ public class DrawerActionCell extends FrameLayout {
         } catch (Throwable e) {
             FileLog.e(e);
         }
+    }
+
+    public void setBadge(int count) {
+        if (badgeCount != count) {
+            badgeCount = count;
+            invalidate();
+        }
+    }
+
+    private void drawBadge(Canvas canvas) {
+        final String text = badgeCount > 999 ? "999+" : String.valueOf(badgeCount);
+        final int color = Theme.getColor(Theme.key_chats_menuItemText);
+        badgeTextPaint.setTextSize(AndroidUtilities.dp(12));
+        badgeTextPaint.setTypeface(AndroidUtilities.bold());
+        badgeTextPaint.setColor(color);
+        badgePaint.setColor(ColorUtils.setAlphaComponent(color, 40));
+        final float textWidth = badgeTextPaint.measureText(text);
+        final float h = AndroidUtilities.dp(22);
+        final float w = Math.max(h, textWidth + AndroidUtilities.dp(14));
+        final float right = getMeasuredWidth() - AndroidUtilities.dp(20);
+        final float top = (getMeasuredHeight() - h) / 2f;
+        rect.set(right - w, top, right, top + h);
+        canvas.drawRoundRect(rect, h / 2f, h / 2f, badgePaint);
+        final Paint.FontMetrics fm = badgeTextPaint.getFontMetrics();
+        canvas.drawText(text, rect.centerX() - textWidth / 2f, rect.centerY() - (fm.ascent + fm.descent) / 2f, badgeTextPaint);
     }
 
     public void setError(boolean error) {

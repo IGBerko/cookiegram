@@ -32,7 +32,9 @@ import android.view.accessibility.AccessibilityNodeInfo;
 
 import androidx.annotation.Keep;
 
+import androidx.core.graphics.ColorUtils;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.utils.settings.SharedSettings;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.BaseCell;
 
@@ -371,9 +373,63 @@ public class Switch extends View {
         invalidate();
     }
 
+    private final boolean md3 = SharedSettings.md3(SharedSettings.md3Switches);
+    private final Paint md3Paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    /** Material 3 look inside the usual 37x20dp bounds: outlined pill, small thumb when off, bigger thumb with a tick when on. */
+    private void drawMd3(Canvas canvas) {
+        final int width = getMeasuredWidth();
+        final int height = getMeasuredHeight();
+        final float trackW = AndroidUtilities.dpf2(36);
+        final float trackH = AndroidUtilities.dpf2(20);
+        final float left = (width - trackW) / 2f;
+        final float top = (height - trackH) / 2f;
+        final float p = progress;
+        final int trackOff = processColor(Theme.getColor(trackColorKey, resourcesProvider));
+        final int trackOn = processColor(Theme.getColor(trackCheckedColorKey, resourcesProvider));
+        final int thumbOn = processColor(Theme.getColor(thumbCheckedColorKey, resourcesProvider));
+
+        md3Paint.setStyle(Paint.Style.FILL);
+        md3Paint.setColor(ColorUtils.setAlphaComponent(trackOn, (int) (Color.alpha(trackOn) * p)));
+        rectF.set(left, top, left + trackW, top + trackH);
+        canvas.drawRoundRect(rectF, trackH / 2f, trackH / 2f, md3Paint);
+
+        md3Paint.setStyle(Paint.Style.STROKE);
+        md3Paint.setStrokeWidth(AndroidUtilities.dpf2(2));
+        md3Paint.setColor(ColorUtils.blendARGB(trackOff, trackOn, p));
+        rectF.inset(AndroidUtilities.dpf2(1), AndroidUtilities.dpf2(1));
+        canvas.drawRoundRect(rectF, trackH / 2f, trackH / 2f, md3Paint);
+
+        final float radius = AndroidUtilities.dpf2(5.5f) + AndroidUtilities.dpf2(2.5f) * p;
+        final float tx = left + AndroidUtilities.dpf2(10) + (trackW - AndroidUtilities.dpf2(20)) * p;
+        final float ty = height / 2f;
+        md3Paint.setStyle(Paint.Style.FILL);
+        md3Paint.setColor(ColorUtils.blendARGB(trackOff, thumbOn, p));
+        canvas.drawCircle(tx, ty, radius, md3Paint);
+
+        if (p > 0.4f) {
+            final float k = (p - 0.4f) / 0.6f;
+            md3Paint.setStyle(Paint.Style.STROKE);
+            md3Paint.setStrokeCap(Paint.Cap.ROUND);
+            md3Paint.setStrokeWidth(AndroidUtilities.dpf2(1.6f));
+            md3Paint.setColor(ColorUtils.setAlphaComponent(trackOn, (int) (255 * k)));
+            canvas.drawLine(tx - AndroidUtilities.dpf2(2.6f), ty + AndroidUtilities.dpf2(0.3f), tx - AndroidUtilities.dpf2(0.8f), ty + AndroidUtilities.dpf2(2.1f), md3Paint);
+            canvas.drawLine(tx - AndroidUtilities.dpf2(0.8f), ty + AndroidUtilities.dpf2(2.1f), tx + AndroidUtilities.dpf2(2.8f), ty - AndroidUtilities.dpf2(1.8f), md3Paint);
+            md3Paint.setStyle(Paint.Style.FILL);
+        }
+        if (rippleDrawable != null) {
+            rippleDrawable.setBounds((int) tx - AndroidUtilities.dp(18), (int) ty - AndroidUtilities.dp(18), (int) tx + AndroidUtilities.dp(18), (int) ty + AndroidUtilities.dp(18));
+            rippleDrawable.draw(canvas);
+        }
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         if (getVisibility() != VISIBLE) {
+            return;
+        }
+        if (md3) {
+            drawMd3(canvas);
             return;
         }
 

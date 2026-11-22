@@ -34,7 +34,10 @@ import android.graphics.PorterDuffXfermode;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.BitmapDrawable;
+import android.content.res.ColorStateList;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -109,6 +112,7 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.SimpleTextView;
+import org.telegram.utils.settings.SharedSettings;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Adapters.FiltersView;
@@ -580,7 +584,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
             protected TextView createTextView() {
                 final TextView textView = new MarqueeTextView(context);
                 textView.setTextColor(getThemedColor(Theme.key_player_actionBarTitle));
-                textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
+                textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, md3Player ? 20 : 17);
                 textView.setTypeface(AndroidUtilities.bold());
                 textView.setEllipsize(TextUtils.TruncateAt.END);
                 textView.setSingleLine(true);
@@ -594,7 +598,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
             protected TextView createTextView() {
                 final TextView textView = new MarqueeTextView(context);
                 textView.setTextColor(getThemedColor(Theme.key_player_time));
-                textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+                textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, md3Player ? 14 : 13);
                 textView.setEllipsize(TextUtils.TruncateAt.END);
                 textView.setSingleLine(true);
                 textView.setPadding(dp(6), 0, dp(6), dp(1));
@@ -623,7 +627,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
                 return textView;
             }
         };
-        playerLayout.addView(authorTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT, 14, 47, 20, 0));
+        playerLayout.addView(authorTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT, 14, md3Player ? 50 : 47, 20, 0));
 
         seekBarView = new SeekBarView(context, resourcesProvider) {
             @Override
@@ -635,6 +639,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
             }
         };
         seekBarView.setLineWidth(4);
+        seekBarView.setMd3Style(md3Player || SharedSettings.md3(SharedSettings.md3Slider));
         seekBarView.setDelegate(new SeekBarView.SeekBarViewDelegate() {
             @Override
             public void onSeekBarDrag(boolean stop, float progress) {
@@ -756,8 +761,8 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
             protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
                 int dist = ((right - left) - dp(8 + 48 * 5)) / 4;
                 for (int a = 0; a < 5; a++) {
-                    int l = dp(4 + 48 * a) + dist * a;
-                    int t = dp(9);
+                    int l = dp(4 + 48 * a) + dist * a - (buttons[a].getMeasuredWidth() - dp(48)) / 2;
+                    int t = dp(9) - (buttons[a].getMeasuredHeight() - dp(48)) / 2;
                     buttons[a].layout(l, t, l + buttons[a].getMeasuredWidth(), t + buttons[a].getMeasuredHeight());
                 }
             }
@@ -954,17 +959,36 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
         prevButton.setLayerColor("Triangle 3", iconColor);
         prevButton.setLayerColor("Triangle 4", iconColor);
         prevButton.setLayerColor("Rectangle 4", iconColor);
-        prevButton.setBackgroundDrawable(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), 1, dp(22)));
-        bottomView.addView(prevButton, LayoutHelper.createFrame(48, 48, Gravity.LEFT | Gravity.TOP));
+        if (md3Player) {
+            prevButton.setBackground(md3Container(Theme.multAlpha(getThemedColor(Theme.key_featuredStickers_addButton), 0.14f), Theme.multAlpha(getThemedColor(Theme.key_featuredStickers_addButton), 0.2f), dp(26)));
+            bottomView.addView(prevButton, LayoutHelper.createFrame(52, 52, Gravity.LEFT | Gravity.TOP));
+        } else {
+            prevButton.setBackgroundDrawable(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), 1, dp(22)));
+            bottomView.addView(prevButton, LayoutHelper.createFrame(48, 48, Gravity.LEFT | Gravity.TOP));
+        }
         prevButton.setContentDescription(LocaleController.getString(R.string.AccDescrPrevious));
 
         buttons[2] = playButton = new ImageView(context);
         playButton.setScaleType(ImageView.ScaleType.CENTER);
         playButton.setImageDrawable(playPauseDrawable = new PlayPauseDrawable(28));
         playPauseDrawable.setPause(!MediaController.getInstance().isMessagePaused(), false);
-        playButton.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_player_button), PorterDuff.Mode.MULTIPLY));
-        playButton.setBackgroundDrawable(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), 1, dp(24)));
-        bottomView.addView(playButton, LayoutHelper.createFrame(48, 48, Gravity.LEFT | Gravity.TOP));
+        if (md3Player) {
+            playButton.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_featuredStickers_buttonText), PorterDuff.Mode.MULTIPLY));
+            playFill = new GradientDrawable();
+            playFill.setColor(getThemedColor(Theme.key_featuredStickers_addButton));
+            playMask = new GradientDrawable();
+            playMask.setColor(0xffffffff);
+            playButton.setBackground(new RippleDrawable(ColorStateList.valueOf(Theme.multAlpha(getThemedColor(Theme.key_featuredStickers_buttonText), 0.25f)), playFill, playMask));
+            updatePlayShape(!MediaController.getInstance().isMessagePaused(), false);
+            if (seekBarView != null) {
+                seekBarView.setWaveAnimated(!MediaController.getInstance().isMessagePaused());
+            }
+            bottomView.addView(playButton, LayoutHelper.createFrame(80, 60, Gravity.LEFT | Gravity.TOP));
+        } else {
+            playButton.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_player_button), PorterDuff.Mode.MULTIPLY));
+            playButton.setBackgroundDrawable(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), 1, dp(24)));
+            bottomView.addView(playButton, LayoutHelper.createFrame(48, 48, Gravity.LEFT | Gravity.TOP));
+        }
         playButton.setOnClickListener(v -> {
             if (MediaController.getInstance().isDownloadingCurrentMessage()) {
                 return;
@@ -1074,8 +1098,13 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
         nextButton.setLayerColor("Triangle 4", iconColor);
         nextButton.setLayerColor("Rectangle 4", iconColor);
         nextButton.setRotation(180f);
-        nextButton.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), 1, dp(22)));
-        bottomView.addView(nextButton, LayoutHelper.createFrame(48, 48, Gravity.LEFT | Gravity.TOP));
+        if (md3Player) {
+            nextButton.setBackground(md3Container(Theme.multAlpha(getThemedColor(Theme.key_featuredStickers_addButton), 0.14f), Theme.multAlpha(getThemedColor(Theme.key_featuredStickers_addButton), 0.2f), dp(26)));
+            bottomView.addView(nextButton, LayoutHelper.createFrame(52, 52, Gravity.LEFT | Gravity.TOP));
+        } else {
+            nextButton.setBackgroundDrawable(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), 1, dp(22)));
+            bottomView.addView(nextButton, LayoutHelper.createFrame(48, 48, Gravity.LEFT | Gravity.TOP));
+        }
         nextButton.setContentDescription(LocaleController.getString(R.string.Next));
 
         buttons[4] = optionsButton = new ActionBarMenuItem(context, null, 0, iconColor, false, resourcesProvider);
@@ -1664,6 +1693,63 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
         }
     }
 
+    private final boolean md3Player = SharedSettings.md3(SharedSettings.md3Player);
+    private GradientDrawable playFill;
+    private GradientDrawable playMask;
+    private ValueAnimator playShapeAnimator;
+    private float playRadius;
+
+    /** Playing = rounded square, paused = full pill; the corner radius is animated (Material 3 Expressive). */
+    private void updatePlayShape(boolean playing, boolean animated) {
+        if (playFill == null) {
+            return;
+        }
+        final float target = dp(playing ? 20 : 30);
+        if (playShapeAnimator != null) {
+            playShapeAnimator.cancel();
+        }
+        if (!animated || playRadius == 0) {
+            setPlayRadius(target);
+            return;
+        }
+        playShapeAnimator = ValueAnimator.ofFloat(playRadius, target);
+        playShapeAnimator.setDuration(260);
+        playShapeAnimator.setInterpolator(CubicBezierInterpolator.DEFAULT);
+        playShapeAnimator.addUpdateListener(a -> setPlayRadius((float) a.getAnimatedValue()));
+        playShapeAnimator.start();
+    }
+
+    private void setPlayRadius(float radius) {
+        playRadius = radius;
+        playFill.setCornerRadius(radius);
+        playMask.setCornerRadius(radius);
+        if (playButton != null) {
+            playButton.invalidate();
+        }
+    }
+
+    /** Material 3 outlined container: stroke only, ripple masked to the same shape. */
+    private static Drawable md3Outlined(int strokeColor, int rippleColor, float radius) {
+        GradientDrawable outline = new GradientDrawable();
+        outline.setCornerRadius(radius);
+        outline.setStroke(Math.max(1, dp(1.5f)), strokeColor);
+        GradientDrawable mask = new GradientDrawable();
+        mask.setColor(0xffffffff);
+        mask.setCornerRadius(radius);
+        return new RippleDrawable(ColorStateList.valueOf(rippleColor), outline, mask);
+    }
+
+    /** Material 3 container: rounded fill with a ripple masked to the same shape. */
+    private static Drawable md3Container(int fillColor, int rippleColor, float radius) {
+        GradientDrawable fill = new GradientDrawable();
+        fill.setColor(fillColor);
+        fill.setCornerRadius(radius);
+        GradientDrawable mask = new GradientDrawable();
+        mask.setColor(0xffffffff);
+        mask.setCornerRadius(radius);
+        return new RippleDrawable(ColorStateList.valueOf(rippleColor), fill, mask);
+    }
+
     public void updateColors() {
         if (playbackSpeedButton != null) {
             float currentPlaybackSpeed = MediaController.getInstance().getPlaybackSpeed(true);
@@ -1671,7 +1757,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
             if (speedIcon != null) {
                 speedIcon.setColor(color);
             }
-            playbackSpeedButton.setBackground(Theme.createSelectorDrawable(color & 0x19ffffff, 1, dp(14)));
+            playbackSpeedButton.setBackground(md3Player ? md3Outlined(Theme.multAlpha(color, 0.45f), Theme.multAlpha(color, 0.2f), dp(14)) : Theme.createSelectorDrawable(color & 0x19ffffff, 1, dp(14)));
         }
         if (castItem != null) {
             castItem.setEnabledByColor(castItemButton != null && castItemButton.isConnected(), getThemedColor(Theme.key_actionBarDefaultSubmenuItem), getThemedColor(Theme.key_actionBarDefaultSubmenuItemIcon), getThemedColor(Theme.key_featuredStickers_addButton));
@@ -2287,9 +2373,17 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
 
             if (MediaController.getInstance().isMessagePaused()) {
                 playPauseDrawable.setPause(false);
+                updatePlayShape(false, true);
+                if (seekBarView != null) {
+                    seekBarView.setWaveAnimated(false);
+                }
                 playButton.setContentDescription(LocaleController.getString(R.string.AccActionPlay));
             } else {
                 playPauseDrawable.setPause(true);
+                updatePlayShape(true, true);
+                if (seekBarView != null) {
+                    seekBarView.setWaveAnimated(true);
+                }
                 playButton.setContentDescription(LocaleController.getString(R.string.AccActionPause));
             }
             String title = messageObject.getMusicTitle();

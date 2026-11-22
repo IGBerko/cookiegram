@@ -12,6 +12,7 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.view.Gravity;
@@ -49,6 +50,7 @@ public class DrawerUserCell extends FrameLayout implements NotificationCenter.No
     private final AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable status;
 
     private int accountNumber;
+    private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
 
     public DrawerUserCell(Context context) {
@@ -177,7 +179,9 @@ public class DrawerUserCell extends FrameLayout implements NotificationCenter.No
         status.setColor(Theme.getColor(Theme.key_chats_verifiedBackground));
         imageView.getImageReceiver().setCurrentAccount(account);
         imageView.setForUserOrChat(user, avatarDrawable);
-        checkBox.setVisibility(account == UserConfig.selectedAccount ? VISIBLE : INVISIBLE);
+        // the selected account is marked with a ring around the avatar (drawn in onDraw), not with a check badge
+        checkBox.setVisibility(INVISIBLE);
+        invalidate();
     }
 
     public int getAccountNumber() {
@@ -186,6 +190,12 @@ public class DrawerUserCell extends FrameLayout implements NotificationCenter.No
 
     @Override
     protected void onDraw(Canvas canvas) {
+        if (accountNumber == UserConfig.selectedAccount) {
+            ringPaint.setStyle(Paint.Style.STROKE);
+            ringPaint.setStrokeWidth(dp(2));
+            ringPaint.setColor(Theme.getColor(Theme.key_chats_actionBackground));
+            canvas.drawCircle(dp(14 + 18), dp(6 + 18), dp(18 + 3.5f), ringPaint);
+        }
         if (UserConfig.getActivatedAccountsCount() <= 1 || !NotificationsController.getInstance(accountNumber).showBadgeNumber) {
             textView.setRightPadding(0);
             return;

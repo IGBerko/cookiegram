@@ -38,6 +38,36 @@ public final class SharedSettings {
 
     public static final BooleanSetting oldDesign =
             BooleanSetting.of("old_design", true);
+
+    /** Side menu items order/visibility, see CookiegramDrawerConfig. null = default. */
+    public static final StringSetting drawerItems =
+            StringSetting.of("drawer_items", null);
+
+    // Material Design 3: master switch + individual parts
+    public static final BooleanSetting md3Enabled =
+            BooleanSetting.of("md3_enabled", true);
+    public static final BooleanSetting md3Slider =
+            BooleanSetting.of("md3_slider", true);
+    public static final BooleanSetting md3Player =
+            BooleanSetting.of("md3_player", true);
+    public static final BooleanSetting md3Fab =
+            BooleanSetting.of("md3_fab", true);
+    public static final BooleanSetting md3Switches =
+            BooleanSetting.of("md3_switches", true);
+
+    /** "128*8=" in the input field turns into "128*8=1024" */
+    public static final BooleanSetting calcInInput =
+            BooleanSetting.of("calc_in_input", true);
+
+    /** easter egg: tap the version in Cookiegram settings 7 times */
+    public static final BooleanSetting megatronUnlocked =
+            BooleanSetting.of("megatron_unlocked", false);
+
+    /** true if the given Material 3 part is on (master switch AND the part itself). */
+    public static boolean md3(BooleanSetting part) {
+        return md3Enabled.get() && part.get();
+    }
+
     private SharedSettings() {
     }
 }

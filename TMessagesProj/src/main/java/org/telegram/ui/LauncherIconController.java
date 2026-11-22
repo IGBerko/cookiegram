@@ -34,7 +34,10 @@ public class LauncherIconController {
     }
 
     public enum LauncherIcon {
-        DEFAULT("DefaultIcon", R.drawable.icon_background_sa, R.mipmap.icon_foreground_sa, R.string.AppIconDefault),
+        DEFAULT("DefaultIcon", R.drawable.icon_background, R.mipmap.icon_foreground, R.string.AppIconDefault),
+        COOKIE("CookieIcon", R.drawable.icon_orange_background, R.mipmap.icon_cookie_foreground, R.string.CgIconCookie),
+        PLANE("PlaneIcon", R.drawable.icon_orange_background, R.mipmap.icon_plane_foreground, R.string.CgIconPlane),
+        MEGATRON("MegatronIcon", R.drawable.icon_megatron_background, R.mipmap.icon_megatron_foreground, R.string.CgIconMegatron),
         VINTAGE("VintageIcon", R.drawable.icon_6_background_sa, R.mipmap.icon_6_foreground_sa, R.string.AppIconVintage),
         AQUA("AquaIcon", R.drawable.icon_4_background_sa, R.mipmap.icon_foreground_sa, R.string.AppIconAqua),
         PREMIUM("PremiumIcon", R.drawable.icon_3_background_sa, R.mipmap.icon_3_foreground_sa, R.string.AppIconPremium, true),

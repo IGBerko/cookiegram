@@ -97,6 +97,7 @@ import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.CookiegramUpdater;
 import org.telegram.messenger.AutoDeleteMediaTask;
 import org.telegram.messenger.BackupAgent;
 import org.telegram.messenger.BetaUpdate;
@@ -190,6 +191,7 @@ import org.telegram.ui.Components.FolderBottomSheet;
 import org.telegram.ui.Components.Forum.ForumUtilities;
 import org.telegram.ui.Components.GroupCallPip;
 import org.telegram.ui.Components.JoinGroupAlert;
+import org.telegram.ui.Components.CookiegramUpdateBanner;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.PasscodeView;
 import org.telegram.ui.Components.PasscodeViewDialog;
@@ -520,8 +522,18 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             } else if (id == 16) {
                 openMyProfileFromMenu();
                 return;
+            } else if (id == 21) {
+                Bundle args = new Bundle();
+                args.putInt("folderId", 1);
+                presentFragment(new DialogsActivity(args));
             }
             drawerLayoutContainer.closeDrawer(false);
+        }
+    }
+
+    public void refreshDrawerMenu() {
+        if (drawerLayoutAdapter != null) {
+            drawerLayoutAdapter.notifyDataSetChanged();
         }
     }
 
@@ -664,6 +676,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         frameLayout.addView(themeSwitchSunView, LayoutHelper.createFrame(48, 48));
         themeSwitchSunView.setVisibility(View.GONE);
         frameLayout.addView(bottomSheetTabsOverlay = new BottomSheetTabsOverlay(this));
+        frameLayout.addView(new CookiegramUpdateBanner(this), LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, 10, 0, 10, 0));
         frameLayout.addView(fireworksOverlay = new FireworksOverlay(this) {
             {
                 setVisibility(GONE);
@@ -1451,6 +1464,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             .add(NotificationCenter.openBoostForUsersDialog)
             .add(NotificationCenter.appDidLogout)
             .add(NotificationCenter.mainUserInfoChanged)
+            .add(NotificationCenter.dialogsUnreadCounterChanged)
             .add(NotificationCenter.attachMenuBotsDidLoad)
             .add(NotificationCenter.didUpdateConnectionState)
             .add(NotificationCenter.needShowAlert)
@@ -7250,6 +7264,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     protected void onResume() {
         super.onResume();
         isResumed = true;
+        CookiegramUpdater.refreshIfStale(30 * 60 * 1000L);
         pipActivityHandler.onResume();
         if (onResumeStaticCallback != null) {
             onResumeStaticCallback.run();
@@ -7477,6 +7492,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             }
         } else if (id == NotificationCenter.mainUserInfoChanged) {
 
+        } else if (id == NotificationCenter.dialogsUnreadCounterChanged) {
+            if (drawerLayoutAdapter != null) {
+                drawerLayoutAdapter.updateArchiveBadge();
+            }
         } else if (id == NotificationCenter.attachMenuBotsDidLoad) {
 
         } else if (id == NotificationCenter.needShowAlert) {
@@ -7631,6 +7650,17 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             dialog.setCanceledOnTouchOutside(false);
         } else if (id == NotificationCenter.didSetNewTheme) {
             Boolean nightTheme = (Boolean) args[0];
+            if (sideMenu != null) {
+                final int menuBackground = Theme.getColor(Theme.key_chats_menuBackground);
+                sideMenu.setBackgroundColor(menuBackground);
+                if (sideMenuContainer != null) {
+                    sideMenuContainer.setBackgroundColor(menuBackground);
+                }
+                sideMenu.setListSelectorColor(Theme.getColor(Theme.key_listSelector));
+                if (sideMenu.getAdapter() != null) {
+                    sideMenu.getAdapter().notifyDataSetChanged();
+                }
+            }
             if (!nightTheme) {
                 try {
                     setTaskDescription(new ActivityManager.TaskDescription(null, null, Theme.getColor(Theme.key_actionBarDefault) | 0xff000000));

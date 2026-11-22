@@ -3901,9 +3901,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                         }
                     } else if (onlySelect || folderId != 0 || communityId != 0) {
                         finishFragment();
+                    } else if (menuDrawable != null && LaunchActivity.instance != null && LaunchActivity.instance.drawerLayoutContainer != null) {
+                        LaunchActivity.instance.drawerLayoutContainer.openDrawer(false);
                     }
-                } else if (menuDrawable != null && LaunchActivity.instance != null && LaunchActivity.instance.drawerLayoutContainer != null) {
-                    LaunchActivity.instance.drawerLayoutContainer.openDrawer(false);
                 } else if (id == 1) {
                     if (getParentActivity() == null) {
                         return;

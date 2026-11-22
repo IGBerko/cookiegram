@@ -139,6 +139,7 @@ import com.google.zxing.common.detector.MathUtils;
 import org.telegram.PhoneFormat.PhoneFormat;
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.CookiegramBadges;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BotForumHelper;
 import org.telegram.messenger.BotInlineKeyboard;
@@ -3037,6 +3038,7 @@ public class ChatActivity extends BaseFragment implements
             .add(NotificationCenter.botForumDraftDelete)
             .add(NotificationCenter.joinedGroup)
             .addGlobal(NotificationCenter.emojiLoaded)
+            .addGlobal(NotificationCenter.cookiegramBadgesUpdated)
             .addGlobal(NotificationCenter.invalidateMotionBackground)
             .addGlobal(NotificationCenter.didSetNewWallpapper)
             .addGlobal(NotificationCenter.didApplyNewTheme)
@@ -22139,6 +22141,10 @@ public class ChatActivity extends BaseFragment implements
                 });
                 showDialog(alert);
             }
+        } else if (id == NotificationCenter.cookiegramBadgesUpdated) {
+            if (chatAdapter != null) {
+                chatAdapter.notifyDataSetChanged();
+            }
         } else if (id == NotificationCenter.emojiLoaded) {
             if (chatListView != null) {
                 chatListView.invalidateViews();
@@ -39922,6 +39928,14 @@ public class ChatActivity extends BaseFragment implements
         @Override
         public void didPressSponsoredInfo(ChatMessageCell cell, float x, float y) {
             createMenu(cell, true, false, x, y, false, false);
+        }
+
+        @Override
+        public void didPressCookiegramBadge(ChatMessageCell cell, CookiegramBadges.Badge badge) {
+            if (cell == null || badge == null || getParentActivity() == null) {
+                return;
+            }
+            BulletinFactory.of(ChatActivity.this).createSimpleBulletin(R.raw.contact_check, AndroidUtilities.replaceTags(badge.text)).show();
         }
 
         @Override
