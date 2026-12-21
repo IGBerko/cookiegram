@@ -11667,4 +11667,8 @@
     <string name="CgMegatronUnlocked">Megatron mode unlocked! New icon: Appearance → App icon.</string>
     <string name="CgMegatronAlready">Megatron is already yours. Check the app icon settings.</string>
     <string name="CgMegatronLeft">Almost there… (%1$d)</string>
+    <string name="CgDns">Comss DNS (DNS-over-HTTPS)</string>
+    <string name="CgDnsInfo">Site addresses in the built-in browser and mini apps are resolved through the encrypted Comss DNS server https://comss.one. If the server does not answer, the usual DNS is used.</string>
+    <string name="CgBrowser">Browser</string>
+    <string name="CgRefresh">Refresh</string>
 </resources>

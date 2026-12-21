@@ -1,0 +1,219 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/AudioPlayerAlert.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/AudioPlayerAlert.java
+index 88fe6a1..3fc7f96 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/AudioPlayerAlert.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/AudioPlayerAlert.java
+@@ -34,7 +34,10 @@ import android.graphics.PorterDuffXfermode;
+ import android.graphics.RectF;
+ import android.graphics.Shader;
+ import android.graphics.drawable.BitmapDrawable;
++import android.content.res.ColorStateList;
+ import android.graphics.drawable.Drawable;
++import android.graphics.drawable.GradientDrawable;
++import android.graphics.drawable.RippleDrawable;
+ import android.net.Uri;
+ import android.os.Build;
+ import android.os.Bundle;
+@@ -580,7 +583,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
+             protected TextView createTextView() {
+                 final TextView textView = new MarqueeTextView(context);
+                 textView.setTextColor(getThemedColor(Theme.key_player_actionBarTitle));
+-                textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
++                textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
+                 textView.setTypeface(AndroidUtilities.bold());
+                 textView.setEllipsize(TextUtils.TruncateAt.END);
+                 textView.setSingleLine(true);
+@@ -594,7 +597,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
+             protected TextView createTextView() {
+                 final TextView textView = new MarqueeTextView(context);
+                 textView.setTextColor(getThemedColor(Theme.key_player_time));
+-                textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
++                textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+                 textView.setEllipsize(TextUtils.TruncateAt.END);
+                 textView.setSingleLine(true);
+                 textView.setPadding(dp(6), 0, dp(6), dp(1));
+@@ -623,7 +626,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
+                 return textView;
+             }
+         };
+-        playerLayout.addView(authorTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT, 14, 47, 20, 0));
++        playerLayout.addView(authorTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT, 14, 50, 20, 0));
+ 
+         seekBarView = new SeekBarView(context, resourcesProvider) {
+             @Override
+@@ -635,6 +638,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
+             }
+         };
+         seekBarView.setLineWidth(4);
++        seekBarView.setMd3Style(true);
+         seekBarView.setDelegate(new SeekBarView.SeekBarViewDelegate() {
+             @Override
+             public void onSeekBarDrag(boolean stop, float progress) {
+@@ -756,7 +760,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
+             protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+                 int dist = ((right - left) - dp(8 + 48 * 5)) / 4;
+                 for (int a = 0; a < 5; a++) {
+-                    int l = dp(4 + 48 * a) + dist * a;
++                    int l = dp(4 + 48 * a) + dist * a - (buttons[a].getMeasuredWidth() - dp(48)) / 2;
+                     int t = dp(9);
+                     buttons[a].layout(l, t, l + buttons[a].getMeasuredWidth(), t + buttons[a].getMeasuredHeight());
+                 }
+@@ -954,17 +958,17 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
+         prevButton.setLayerColor("Triangle 3", iconColor);
+         prevButton.setLayerColor("Triangle 4", iconColor);
+         prevButton.setLayerColor("Rectangle 4", iconColor);
+-        prevButton.setBackgroundDrawable(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), 1, dp(22)));
+-        bottomView.addView(prevButton, LayoutHelper.createFrame(48, 48, Gravity.LEFT | Gravity.TOP));
++        prevButton.setBackground(md3Container(Theme.multAlpha(getThemedColor(Theme.key_featuredStickers_addButton), 0.14f), Theme.multAlpha(getThemedColor(Theme.key_featuredStickers_addButton), 0.2f), dp(18)));
++        bottomView.addView(prevButton, LayoutHelper.createFrame(56, 48, Gravity.LEFT | Gravity.TOP));
+         prevButton.setContentDescription(LocaleController.getString(R.string.AccDescrPrevious));
+ 
+         buttons[2] = playButton = new ImageView(context);
+         playButton.setScaleType(ImageView.ScaleType.CENTER);
+         playButton.setImageDrawable(playPauseDrawable = new PlayPauseDrawable(28));
+         playPauseDrawable.setPause(!MediaController.getInstance().isMessagePaused(), false);
+-        playButton.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_player_button), PorterDuff.Mode.MULTIPLY));
+-        playButton.setBackgroundDrawable(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), 1, dp(24)));
+-        bottomView.addView(playButton, LayoutHelper.createFrame(48, 48, Gravity.LEFT | Gravity.TOP));
++        playButton.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_featuredStickers_buttonText), PorterDuff.Mode.MULTIPLY));
++        playButton.setBackground(md3Container(getThemedColor(Theme.key_featuredStickers_addButton), Theme.multAlpha(getThemedColor(Theme.key_featuredStickers_buttonText), 0.25f), dp(24)));
++        bottomView.addView(playButton, LayoutHelper.createFrame(72, 48, Gravity.LEFT | Gravity.TOP));
+         playButton.setOnClickListener(v -> {
+             if (MediaController.getInstance().isDownloadingCurrentMessage()) {
+                 return;
+@@ -1074,8 +1078,8 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
+         nextButton.setLayerColor("Triangle 4", iconColor);
+         nextButton.setLayerColor("Rectangle 4", iconColor);
+         nextButton.setRotation(180f);
+-        nextButton.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), 1, dp(22)));
+-        bottomView.addView(nextButton, LayoutHelper.createFrame(48, 48, Gravity.LEFT | Gravity.TOP));
++        nextButton.setBackground(md3Container(Theme.multAlpha(getThemedColor(Theme.key_featuredStickers_addButton), 0.14f), Theme.multAlpha(getThemedColor(Theme.key_featuredStickers_addButton), 0.2f), dp(18)));
++        bottomView.addView(nextButton, LayoutHelper.createFrame(56, 48, Gravity.LEFT | Gravity.TOP));
+         nextButton.setContentDescription(LocaleController.getString(R.string.Next));
+ 
+         buttons[4] = optionsButton = new ActionBarMenuItem(context, null, 0, iconColor, false, resourcesProvider);
+@@ -1664,6 +1668,17 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
+         }
+     }
+ 
++    /** Material 3 container: rounded fill with a ripple masked to the same shape. */
++    private static Drawable md3Container(int fillColor, int rippleColor, float radius) {
++        GradientDrawable fill = new GradientDrawable();
++        fill.setColor(fillColor);
++        fill.setCornerRadius(radius);
++        GradientDrawable mask = new GradientDrawable();
++        mask.setColor(0xffffffff);
++        mask.setCornerRadius(radius);
++        return new RippleDrawable(ColorStateList.valueOf(rippleColor), fill, mask);
++    }
++
+     public void updateColors() {
+         if (playbackSpeedButton != null) {
+             float currentPlaybackSpeed = MediaController.getInstance().getPlaybackSpeed(true);
+@@ -1671,7 +1686,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
+             if (speedIcon != null) {
+                 speedIcon.setColor(color);
+             }
+-            playbackSpeedButton.setBackground(Theme.createSelectorDrawable(color & 0x19ffffff, 1, dp(14)));
++            playbackSpeedButton.setBackground(md3Container(Theme.multAlpha(color, 0.12f), Theme.multAlpha(color, 0.2f), dp(14)));
+         }
+         if (castItem != null) {
+             castItem.setEnabledByColor(castItemButton != null && castItemButton.isConnected(), getThemedColor(Theme.key_actionBarDefaultSubmenuItem), getThemedColor(Theme.key_actionBarDefaultSubmenuItemIcon), getThemedColor(Theme.key_featuredStickers_addButton));
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/SeekBarView.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/SeekBarView.java
+index 30699db..b41c3f3 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/SeekBarView.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/SeekBarView.java
+@@ -451,6 +451,9 @@ public class SeekBarView extends FrameLayout {
+         float left = selectorWidth / 2f, right = getMeasuredWidth() - selectorWidth / 2;
+         float top = centerY - AndroidUtilities.dp(lineWidthDp) / 2f, bottom = centerY + AndroidUtilities.dp(lineWidthDp) / 2f;
+ 
++        if (md3 && !twoSided) {
++            drawMd3Track(canvas, thumbX, centerY, left, right);
++        } else {
+         rect.set(left, top, right, bottom);
+         drawProgressBar(canvas, rect, innerPaint1);
+         if (bufferedProgress > 0) {
+@@ -479,8 +482,9 @@ public class SeekBarView extends FrameLayout {
+                 drawProgressBar(canvas, rect, outerPaint1);
+             }
+         }
++        }
+ 
+-        if (hoverDrawable != null) {
++        if (hoverDrawable != null && !md3) {
+             int dx = thumbX + selectorWidth / 2 - AndroidUtilities.dp(16);
+             int dy = y + thumbSize / 2 - AndroidUtilities.dp(16);
+             hoverDrawable.setBounds(dx, dy, dx + AndroidUtilities.dp(32), dy + AndroidUtilities.dp(32));
+@@ -516,6 +520,7 @@ public class SeekBarView extends FrameLayout {
+             }
+         }
+ 
++        if (!(md3 && !twoSided)) {
+         if (transitionProgress < 1f) {
+             final float oldCircleProgress = 1f - Easings.easeInQuad.getInterpolation(Math.min(1f, transitionProgress * 3f));
+             final float newCircleProgress = Easings.easeOutQuad.getInterpolation(transitionProgress);
+@@ -526,6 +531,7 @@ public class SeekBarView extends FrameLayout {
+         } else {
+             canvas.drawCircle(thumbX + selectorWidth / 2, y + thumbSize / 2, currentRadius, outerPaint1);
+         }
++        }
+ 
+         drawTimestampLabel(canvas);
+ 
+@@ -534,6 +540,57 @@ public class SeekBarView extends FrameLayout {
+         }
+     }
+ 
++    // ---- Material 3 slider: thick rounded track with gaps around a vertical "handle" ----
++    private boolean md3;
++    private final Path md3Path = new Path();
++    private final RectF md3Rect = new RectF();
++    private final float[] md3Radii = new float[8];
++
++    public void setMd3Style(boolean value) {
++        if (md3 != value) {
++            md3 = value;
++            invalidate();
++        }
++    }
++
++    private void drawMd3Segment(Canvas canvas, float l, float t, float r, float b, float leftRadius, float rightRadius, Paint paint) {
++        if (r - l < 1f) {
++            return;
++        }
++        md3Radii[0] = md3Radii[1] = md3Radii[6] = md3Radii[7] = leftRadius;
++        md3Radii[2] = md3Radii[3] = md3Radii[4] = md3Radii[5] = rightRadius;
++        md3Rect.set(l, t, r, b);
++        md3Path.rewind();
++        md3Path.addRoundRect(md3Rect, md3Radii, Path.Direction.CW);
++        canvas.drawPath(md3Path, paint);
++    }
++
++    private void drawMd3Track(Canvas canvas, int thumbX, float centerY, float left, float right) {
++        final float trackHeight = AndroidUtilities.dp(14);
++        final float handleWidth = AndroidUtilities.dp(pressed ? 2 : 4);
++        final float handleHeight = AndroidUtilities.dp(34);
++        final float gap = AndroidUtilities.dp(6);
++        final float full = trackHeight / 2f;
++        final float small = AndroidUtilities.dp(2);
++        final float top = centerY - trackHeight / 2f;
++        final float bottom = centerY + trackHeight / 2f;
++        final float handleX = left + thumbX;
++        final float activeEnd = Math.max(left, handleX - handleWidth / 2f - gap);
++        final float inactiveStart = Math.min(right, handleX + handleWidth / 2f + gap);
++
++        innerPaint1.setColor(getThemedColor(Theme.key_player_progressBackground));
++        drawMd3Segment(canvas, inactiveStart, top, right, bottom, small, full, innerPaint1);
++        if (bufferedProgress > 0) {
++            final float bufferedEnd = left + bufferedProgress * (right - left);
++            innerPaint1.setColor(getThemedColor(Theme.key_player_progressCachedBackground));
++            drawMd3Segment(canvas, inactiveStart, top, Math.max(inactiveStart, bufferedEnd), bottom, small, full, innerPaint1);
++        }
++        drawMd3Segment(canvas, left, top, activeEnd, bottom, full, small, outerPaint1);
++
++        md3Rect.set(handleX - handleWidth / 2f, centerY - handleHeight / 2f, handleX + handleWidth / 2f, centerY + handleHeight / 2f);
++        canvas.drawRoundRect(md3Rect, handleWidth / 2f, handleWidth / 2f, outerPaint1);
++    }
++
+     private ArrayList<Pair<Float, CharSequence>> timestamps;
+     private CharSequence lastCaption;
+     private long lastDuration;

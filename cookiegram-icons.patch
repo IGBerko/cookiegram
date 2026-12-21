@@ -1,0 +1,400 @@
+diff --git a/TMessagesProj/src/main/AndroidManifest.xml b/TMessagesProj/src/main/AndroidManifest.xml
+index 63c819b..1f7713b 100644
+--- a/TMessagesProj/src/main/AndroidManifest.xml
++++ b/TMessagesProj/src/main/AndroidManifest.xml
+@@ -206,6 +206,36 @@
+             </intent-filter>
+             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+         </activity-alias>
++        <activity-alias
++            android:enabled="false"
++            android:name="org.telegram.messenger.CookieIcon"
++            android:targetActivity="org.telegram.ui.LaunchActivity"
++            android:icon="@mipmap/icon_cookie_launcher"
++            android:roundIcon="@mipmap/icon_cookie_launcher_round"
++            android:exported="true">
++
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LAUNCHER" />
++                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
++            </intent-filter>
++            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
++        </activity-alias>
++        <activity-alias
++            android:enabled="false"
++            android:name="org.telegram.messenger.PlaneIcon"
++            android:targetActivity="org.telegram.ui.LaunchActivity"
++            android:icon="@mipmap/icon_plane_launcher"
++            android:roundIcon="@mipmap/icon_plane_launcher_round"
++            android:exported="true">
++
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LAUNCHER" />
++                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
++            </intent-filter>
++            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
++        </activity-alias>
+ 
+         <activity
+             android:name="org.telegram.ui.LaunchActivity"
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/CookiegramAppearanceActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/CookiegramAppearanceActivity.java
+index b7c0cd1..9004c37 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/CookiegramAppearanceActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/CookiegramAppearanceActivity.java
+@@ -53,6 +53,7 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+     private int rowCount;
+     private int designHeaderRow;
+     private int toggleDesignRow;
++    private int iconRow;
+     private int designInfoRow;
+     private int menuHeaderRow;
+     private int menuOrderRow;
+@@ -80,6 +81,7 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+         rowCount = 0;
+         designHeaderRow = rowCount++;
+         toggleDesignRow = rowCount++;
++        iconRow = rowCount++;
+         designInfoRow = rowCount++;
+         menuHeaderRow = rowCount++;
+         menuOrderRow = rowCount++;
+@@ -112,6 +114,8 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+                 return designHeaderRow;
+             case "design/toggledesign":
+                 return toggleDesignRow;
++            case "design/icon":
++                return iconRow;
+             case "menu":
+                 return menuHeaderRow;
+             case "menu/order":
+@@ -128,6 +132,14 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+         return -1;
+     }
+ 
++    @Override
++    public void onResume() {
++        super.onResume();
++        if (adapter != null && iconRow >= 0) {
++            adapter.notifyItemChanged(iconRow);
++        }
++    }
++
+     @Override
+     public View createView(Context context) {
+         actionBar.setBackButtonDrawable(new BackDrawable(false));
+@@ -159,6 +171,8 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+                 ((TextCheckCell) view).setChecked(value);
+             } else if (position == menuOrderRow) {
+                 presentFragment(new CookiegramMenuOrderActivity());
++            } else if (position == iconRow) {
++                presentFragment(new CookiegramIconsActivity());
+             } else if (position == md3MasterRow) {
+                 if (view instanceof Md3MasterCell && ((Md3MasterCell) view).lastDownInSwitchZone()) {
+                     SharedSettings.md3Enabled.toggle();
+@@ -425,7 +439,7 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+                 return true;
+             }
+             int position = holder.getAdapterPosition();
+-            return position == toggleDesignRow || position == menuOrderRow;
++            return position == toggleDesignRow || position == menuOrderRow || position == iconRow;
+         }
+ 
+         @Override
+@@ -473,7 +487,11 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+                     ((HeaderCell) holder.itemView).setText(title);
+                     break;
+                 case VIEW_TEXT:
+-                    ((TextCell) holder.itemView).setTextAndIcon(LocaleController.getString(R.string.CgMenuNavigation), R.drawable.msg_reorder, false);
++                    if (position == iconRow) {
++                        ((TextCell) holder.itemView).setTextAndValueAndIcon(LocaleController.getString(R.string.CgIconTitle), CookiegramIconsActivity.currentIconTitle(), R.drawable.msg_customize, false);
++                    } else {
++                        ((TextCell) holder.itemView).setTextAndIcon(LocaleController.getString(R.string.CgMenuNavigation), R.drawable.msg_reorder, false);
++                    }
+                     break;
+                 case VIEW_CHECK:
+                     ((TextCheckCell) holder.itemView).setTextAndCheck("Старый дизайн", SharedSettings.oldDesign.get(), false);
+@@ -514,7 +532,7 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+                 return VIEW_HEADER;
+             } else if (position == toggleDesignRow) {
+                 return VIEW_CHECK;
+-            } else if (position == menuOrderRow) {
++            } else if (position == menuOrderRow || position == iconRow) {
+                 return VIEW_TEXT;
+             } else if (position == md3MasterRow) {
+                 return VIEW_MD3_MASTER;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/CookiegramIconsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/CookiegramIconsActivity.java
+new file mode 100644
+index 0000000..3424e3e
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/CookiegramIconsActivity.java
+@@ -0,0 +1,225 @@
++package org.telegram.ui;
++
++import android.content.Context;
++import android.graphics.Canvas;
++import android.graphics.Outline;
++import android.graphics.Paint;
++import android.graphics.Path;
++import android.text.TextUtils;
++import android.util.TypedValue;
++import android.view.Gravity;
++import android.view.View;
++import android.view.ViewGroup;
++import android.view.ViewOutlineProvider;
++import android.widget.FrameLayout;
++import android.widget.ImageView;
++import android.widget.TextView;
++
++import androidx.recyclerview.widget.LinearLayoutManager;
++import androidx.recyclerview.widget.RecyclerView;
++
++import org.telegram.messenger.AndroidUtilities;
++import org.telegram.messenger.LocaleController;
++import org.telegram.messenger.R;
++import org.telegram.ui.ActionBar.ActionBar;
++import org.telegram.ui.ActionBar.BackDrawable;
++import org.telegram.ui.ActionBar.BaseFragment;
++import org.telegram.ui.ActionBar.Theme;
++import org.telegram.ui.Cells.TextInfoPrivacyCell;
++import org.telegram.ui.Components.LayoutHelper;
++import org.telegram.ui.Components.RecyclerListView;
++
++/** Choose the launcher icon: Cookiegram / Cookie / Plane. */
++public class CookiegramIconsActivity extends BaseFragment {
++
++    private static final LauncherIconController.LauncherIcon[] ICONS = {
++            LauncherIconController.LauncherIcon.DEFAULT,
++            LauncherIconController.LauncherIcon.COOKIE,
++            LauncherIconController.LauncherIcon.PLANE
++    };
++
++    private RecyclerListView listView;
++    private ListAdapter adapter;
++
++    public static String currentIconTitle() {
++        for (LauncherIconController.LauncherIcon icon : ICONS) {
++            if (LauncherIconController.isEnabled(icon)) {
++                return titleOf(icon);
++            }
++        }
++        return titleOf(LauncherIconController.LauncherIcon.DEFAULT);
++    }
++
++    private static String titleOf(LauncherIconController.LauncherIcon icon) {
++        switch (icon) {
++            case COOKIE:
++                return LocaleController.getString(R.string.CgIconCookie);
++            case PLANE:
++                return LocaleController.getString(R.string.CgIconPlane);
++            default:
++                return LocaleController.getString(R.string.CgIconDefault);
++        }
++    }
++
++    @Override
++    public View createView(Context context) {
++        actionBar.setBackButtonDrawable(new BackDrawable(false));
++        actionBar.setAllowOverlayTitle(true);
++        actionBar.setTitle(LocaleController.getString(R.string.CgIconTitle));
++        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
++            @Override
++            public void onItemClick(int id) {
++                if (id == -1) {
++                    finishFragment();
++                }
++            }
++        });
++
++        fragmentView = new FrameLayout(context);
++        fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
++        FrameLayout frameLayout = (FrameLayout) fragmentView;
++
++        listView = new RecyclerListView(context);
++        listView.setVerticalScrollBarEnabled(false);
++        listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
++        listView.setAdapter(adapter = new ListAdapter(context));
++        actionBar.setAdaptiveBackground(listView);
++        frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
++
++        listView.setOnItemClickListener((view, position) -> {
++            if (position < ICONS.length) {
++                LauncherIconController.setIcon(ICONS[position]);
++                adapter.notifyItemRangeChanged(0, ICONS.length);
++            }
++        });
++        return fragmentView;
++    }
++
++    private static class IconCell extends FrameLayout {
++        private final FrameLayout preview;
++        private final ImageView background;
++        private final ImageView foreground;
++        private final TextView textView;
++        private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
++        private final Paint tickPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
++        private final Path tick = new Path();
++        private boolean checked;
++        private boolean needDivider;
++
++        IconCell(Context context) {
++            super(context);
++            setWillNotDraw(false);
++            setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
++
++            preview = new FrameLayout(context);
++            preview.setOutlineProvider(new ViewOutlineProvider() {
++                @Override
++                public void getOutline(View view, Outline outline) {
++                    outline.setOval(0, 0, view.getWidth(), view.getHeight());
++                }
++            });
++            preview.setClipToOutline(true);
++            background = new ImageView(context);
++            background.setScaleType(ImageView.ScaleType.FIT_XY);
++            preview.addView(background, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
++            foreground = new ImageView(context);
++            foreground.setScaleType(ImageView.ScaleType.FIT_XY);
++            preview.addView(foreground, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
++            addView(preview, LayoutHelper.createFrame(52, 52, Gravity.LEFT | Gravity.CENTER_VERTICAL, 20, 0, 0, 0));
++
++            textView = new TextView(context);
++            textView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
++            textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
++            textView.setSingleLine(true);
++            textView.setEllipsize(TextUtils.TruncateAt.END);
++            textView.setGravity(Gravity.CENTER_VERTICAL);
++            addView(textView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL, 86, 0, 64, 0));
++
++            ringPaint.setStyle(Paint.Style.STROKE);
++            tickPaint.setStyle(Paint.Style.STROKE);
++            tickPaint.setStrokeCap(Paint.Cap.ROUND);
++            tickPaint.setStrokeJoin(Paint.Join.ROUND);
++        }
++
++        void set(LauncherIconController.LauncherIcon icon, boolean isChecked, boolean divider) {
++            background.setImageResource(icon.background);
++            foreground.setImageResource(icon.foreground);
++            textView.setText(titleOf(icon));
++            checked = isChecked;
++            needDivider = divider;
++            invalidate();
++        }
++
++        @Override
++        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
++            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(72) + (needDivider ? 1 : 0), MeasureSpec.EXACTLY));
++        }
++
++        @Override
++        protected void onDraw(Canvas canvas) {
++            final float cx = getMeasuredWidth() - AndroidUtilities.dp(34);
++            final float cy = AndroidUtilities.dp(36);
++            final float r = AndroidUtilities.dp(12);
++            if (checked) {
++                ringPaint.setStyle(Paint.Style.FILL);
++                ringPaint.setColor(Theme.getColor(Theme.key_featuredStickers_addButton));
++                canvas.drawCircle(cx, cy, r, ringPaint);
++                tickPaint.setColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
++                tickPaint.setStrokeWidth(AndroidUtilities.dp(2));
++                tick.rewind();
++                tick.moveTo(cx - r * 0.42f, cy + r * 0.02f);
++                tick.lineTo(cx - r * 0.1f, cy + r * 0.34f);
++                tick.lineTo(cx + r * 0.46f, cy - r * 0.3f);
++                canvas.drawPath(tick, tickPaint);
++            } else {
++                ringPaint.setStyle(Paint.Style.STROKE);
++                ringPaint.setStrokeWidth(AndroidUtilities.dp(2));
++                ringPaint.setColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayIcon));
++                canvas.drawCircle(cx, cy, r - AndroidUtilities.dp(1), ringPaint);
++            }
++            if (needDivider) {
++                canvas.drawLine(AndroidUtilities.dp(86), getMeasuredHeight() - 1, getMeasuredWidth(), getMeasuredHeight() - 1, Theme.dividerPaint);
++            }
++        }
++    }
++
++    private class ListAdapter extends RecyclerListView.SelectionAdapter {
++        private final Context context;
++
++        ListAdapter(Context context) {
++            this.context = context;
++        }
++
++        @Override
++        public int getItemCount() {
++            return ICONS.length + 1;
++        }
++
++        @Override
++        public boolean isEnabled(RecyclerView.ViewHolder holder) {
++            return holder.getAdapterPosition() < ICONS.length;
++        }
++
++        @Override
++        public int getItemViewType(int position) {
++            return position < ICONS.length ? 0 : 1;
++        }
++
++        @Override
++        public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
++            View view = viewType == 0 ? new IconCell(context) : new TextInfoPrivacyCell(context);
++            view.setLayoutParams(new RecyclerView.LayoutParams(RecyclerView.LayoutParams.MATCH_PARENT, RecyclerView.LayoutParams.WRAP_CONTENT));
++            return new RecyclerListView.Holder(view);
++        }
++
++        @Override
++        public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
++            if (holder.getItemViewType() == 0) {
++                LauncherIconController.LauncherIcon icon = ICONS[position];
++                ((IconCell) holder.itemView).set(icon, LauncherIconController.isEnabled(icon), position < ICONS.length - 1);
++            } else {
++                ((TextInfoPrivacyCell) holder.itemView).setText(LocaleController.getString(R.string.CgIconHint));
++            }
++        }
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LauncherIconController.java b/TMessagesProj/src/main/java/org/telegram/ui/LauncherIconController.java
+index 49bf821..0962044 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LauncherIconController.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LauncherIconController.java
+@@ -34,7 +34,9 @@ public class LauncherIconController {
+     }
+ 
+     public enum LauncherIcon {
+-        DEFAULT("DefaultIcon", R.drawable.icon_background_sa, R.mipmap.icon_foreground_sa, R.string.AppIconDefault),
++        DEFAULT("DefaultIcon", R.drawable.icon_background, R.mipmap.icon_foreground, R.string.AppIconDefault),
++        COOKIE("CookieIcon", R.drawable.icon_orange_background, R.mipmap.icon_cookie_foreground, R.string.CgIconCookie),
++        PLANE("PlaneIcon", R.drawable.icon_orange_background, R.mipmap.icon_plane_foreground, R.string.CgIconPlane),
+         VINTAGE("VintageIcon", R.drawable.icon_6_background_sa, R.mipmap.icon_6_foreground_sa, R.string.AppIconVintage),
+         AQUA("AquaIcon", R.drawable.icon_4_background_sa, R.mipmap.icon_foreground_sa, R.string.AppIconAqua),
+         PREMIUM("PremiumIcon", R.drawable.icon_3_background_sa, R.mipmap.icon_3_foreground_sa, R.string.AppIconPremium, true),
+diff --git a/TMessagesProj/src/main/res/values-ru/strings.xml b/TMessagesProj/src/main/res/values-ru/strings.xml
+index 6862711..fe887da 100644
+--- a/TMessagesProj/src/main/res/values-ru/strings.xml
++++ b/TMessagesProj/src/main/res/values-ru/strings.xml
+@@ -288,4 +288,9 @@
+     <string name="CgMd3Player">Плеер</string>
+     <string name="CgMd3Fab">Плавающая кнопка</string>
+     <string name="CgMd3Info">Часть изменений применяется после перезапуска приложения.</string>
++    <string name="CgIconTitle">Иконка приложения</string>
++    <string name="CgIconDefault">Cookiegram</string>
++    <string name="CgIconCookie">Печенька</string>
++    <string name="CgIconPlane">Самолётик</string>
++    <string name="CgIconHint">Лаунчеру может понадобиться несколько секунд, чтобы обновить иконку.</string>
+ </resources>
+\ No newline at end of file
+diff --git a/TMessagesProj/src/main/res/values/strings.xml b/TMessagesProj/src/main/res/values/strings.xml
+index 618f6b8..2bf6d06 100644
+--- a/TMessagesProj/src/main/res/values/strings.xml
++++ b/TMessagesProj/src/main/res/values/strings.xml
+@@ -11654,4 +11654,9 @@
+     <string name="CgMd3Player">Player</string>
+     <string name="CgMd3Fab">Floating button</string>
+     <string name="CgMd3Info">Part of the changes applies after restarting the app.</string>
++    <string name="CgIconTitle">App icon</string>
++    <string name="CgIconDefault">Cookiegram</string>
++    <string name="CgIconCookie">Cookie</string>
++    <string name="CgIconPlane">Plane</string>
++    <string name="CgIconHint">The launcher may take a few seconds to update the icon.</string>
+ </resources>

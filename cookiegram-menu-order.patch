@@ -1,0 +1,778 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramDrawerConfig.java b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramDrawerConfig.java
+new file mode 100644
+index 0000000..8aa8c27
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramDrawerConfig.java
+@@ -0,0 +1,145 @@
++package org.telegram.messenger;
++
++import org.telegram.utils.settings.SharedSettings;
++
++import java.util.ArrayList;
++import java.util.HashSet;
++import java.util.List;
++
++/**
++ * Order / visibility of the side menu (drawer) items.
++ * <p>
++ * Stored as a comma separated string in {@link SharedSettings#drawerItems}:
++ * item id = visible, "-id" = hidden, "d" = divider. Example: "16,d,2,-3,6,d,13".
++ * The ids are the same ids that LaunchActivity handles on drawer click.
++ */
++public final class CookiegramDrawerConfig {
++
++    public static final int DIVIDER = 0;
++
++    // 16 profile, 2 new group, 3 secret chat, 4 new channel, 6 contacts, 10 calls, 11 saved, 8 settings, 13 features
++    private static final int[] KNOWN_IDS = {16, 2, 3, 4, 6, 10, 11, 8, 13};
++    private static final String DEFAULT_CONFIG = "16,d,2,-3,-4,6,10,11,8,d,13";
++
++    private CookiegramDrawerConfig() {
++    }
++
++    public static final class Entry {
++        public final int id;
++        public boolean hidden;
++
++        public Entry(int id, boolean hidden) {
++            this.id = id;
++            this.hidden = hidden;
++        }
++
++        public boolean isDivider() {
++            return id == DIVIDER;
++        }
++    }
++
++    public static ArrayList<Entry> load() {
++        String saved = SharedSettings.drawerItems.get();
++        ArrayList<Entry> result = parse(saved != null ? saved : DEFAULT_CONFIG);
++        // items that were added in a later version of the app and are not in the saved config yet
++        HashSet<Integer> present = new HashSet<>();
++        for (Entry entry : result) {
++            present.add(entry.id);
++        }
++        for (int id : KNOWN_IDS) {
++            if (!present.contains(id)) {
++                result.add(new Entry(id, false));
++            }
++        }
++        return result;
++    }
++
++    public static void save(List<Entry> entries) {
++        StringBuilder sb = new StringBuilder();
++        for (int i = 0; i < entries.size(); i++) {
++            Entry entry = entries.get(i);
++            if (i > 0) {
++                sb.append(',');
++            }
++            if (entry.isDivider()) {
++                sb.append('d');
++            } else {
++                if (entry.hidden) {
++                    sb.append('-');
++                }
++                sb.append(entry.id);
++            }
++        }
++        SharedSettings.drawerItems.set(sb.toString());
++    }
++
++    public static void reset() {
++        SharedSettings.drawerItems.set(null);
++    }
++
++    private static ArrayList<Entry> parse(String config) {
++        ArrayList<Entry> result = new ArrayList<>();
++        HashSet<Integer> seen = new HashSet<>();
++        for (String token : config.split(",")) {
++            token = token.trim();
++            if (token.isEmpty()) {
++                continue;
++            }
++            if (token.equals("d")) {
++                result.add(new Entry(DIVIDER, false));
++                continue;
++            }
++            boolean hidden = token.startsWith("-");
++            int id;
++            try {
++                id = Integer.parseInt(hidden ? token.substring(1) : token);
++            } catch (NumberFormatException e) {
++                continue;
++            }
++            if (!isKnown(id) || !seen.add(id)) {
++                continue;
++            }
++            result.add(new Entry(id, hidden));
++        }
++        return result;
++    }
++
++    private static boolean isKnown(int id) {
++        for (int known : KNOWN_IDS) {
++            if (known == id) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    public static int titleRes(int id) {
++        switch (id) {
++            case 16: return R.string.MyProfile;
++            case 2: return R.string.NewGroup;
++            case 3: return R.string.NewSecretChat;
++            case 4: return R.string.NewChannel;
++            case 6: return R.string.Contacts;
++            case 10: return R.string.Calls;
++            case 11: return R.string.SavedMessages;
++            case 8: return R.string.Settings;
++            case 13: return R.string.TelegramFeatures;
++            default: return R.string.CgMenuDivider;
++        }
++    }
++
++    public static int iconRes(int id) {
++        switch (id) {
++            case 16: return R.drawable.left_status_profile;
++            case 2: return R.drawable.msg_groups;
++            case 3: return R.drawable.msg_secret;
++            case 4: return R.drawable.msg_channel;
++            case 6: return R.drawable.msg_contacts;
++            case 10: return R.drawable.msg_calls;
++            case 11: return R.drawable.msg_saved;
++            case 8: return R.drawable.msg_settings_old;
++            case 13: return R.drawable.msg_help;
++            default: return R.drawable.msg_cancel;
++        }
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java
+index 1a83eb6..0c3fe7b 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java
+@@ -14,12 +14,15 @@ import androidx.recyclerview.widget.LinearLayoutManager;
+ import androidx.recyclerview.widget.RecyclerView;
+ 
+ import org.telegram.messenger.AndroidUtilities;
++import org.telegram.messenger.LocaleController;
++import org.telegram.messenger.R;
+ import org.telegram.utils.settings.SharedSettings;
+ import org.telegram.ui.ActionBar.ActionBar;
+ import org.telegram.ui.ActionBar.BackDrawable;
+ import org.telegram.ui.ActionBar.BaseFragment;
+ import org.telegram.ui.ActionBar.Theme;
+ import org.telegram.ui.Cells.HeaderCell;
++import org.telegram.ui.Cells.TextCell;
+ import org.telegram.ui.Cells.TextCheckCell;
+ import org.telegram.ui.Cells.TextInfoPrivacyCell;
+ import org.telegram.ui.Components.LayoutHelper;
+@@ -29,7 +32,7 @@ import java.util.Locale;
+ 
+ public class CookiegramSettingsActivity extends BaseFragment {
+ 
+-    private static final int VIEW_HEADER = 0, VIEW_CHECK = 1, VIEW_INFO = 2;
++    private static final int VIEW_HEADER = 0, VIEW_CHECK = 1, VIEW_INFO = 2, VIEW_TEXT = 3;
+ 
+     private RecyclerListView listView;
+     private LinearLayoutManager layoutManager;
+@@ -38,6 +41,9 @@ public class CookiegramSettingsActivity extends BaseFragment {
+     private int designHeaderRow;
+     private int toggleDesignRow;
+     private int designInfoRow;
++    private int menuHeaderRow;
++    private int menuOrderRow;
++    private int menuInfoRow;
+ 
+     private final String highlightKey;
+ 
+@@ -55,6 +61,9 @@ public class CookiegramSettingsActivity extends BaseFragment {
+         designHeaderRow = rowCount++;
+         toggleDesignRow = rowCount++;
+         designInfoRow = rowCount++;
++        menuHeaderRow = rowCount++;
++        menuOrderRow = rowCount++;
++        menuInfoRow = rowCount++;
+         return super.onFragmentCreate();
+     }
+ 
+@@ -68,6 +77,10 @@ public class CookiegramSettingsActivity extends BaseFragment {
+                 return designHeaderRow;
+             case "design/toggledesign":
+                 return toggleDesignRow;
++            case "menu":
++                return menuHeaderRow;
++            case "menu/order":
++                return menuOrderRow;
+         }
+         return -1;
+     }
+@@ -101,6 +114,8 @@ public class CookiegramSettingsActivity extends BaseFragment {
+             if (position == toggleDesignRow) {
+                 boolean value = SharedSettings.oldDesign.toggle();
+                 ((TextCheckCell) view).setChecked(value);
++            } else if (position == menuOrderRow) {
++                presentFragment(new CookiegramMenuOrderActivity());
+             }
+         });
+ 
+@@ -154,7 +169,8 @@ public class CookiegramSettingsActivity extends BaseFragment {
+ 
+         @Override
+         public boolean isEnabled(RecyclerView.ViewHolder holder) {
+-            return holder.getAdapterPosition() == toggleDesignRow;
++            int position = holder.getAdapterPosition();
++            return position == toggleDesignRow || position == menuOrderRow;
+         }
+ 
+         @Override
+@@ -169,6 +185,10 @@ public class CookiegramSettingsActivity extends BaseFragment {
+                     view = new TextCheckCell(context);
+                     view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                     break;
++                case VIEW_TEXT:
++                    view = new TextCell(context);
++                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
++                    break;
+                 default:
+                     view = new TextInfoPrivacyCell(context);
+                     break;
+@@ -181,23 +201,28 @@ public class CookiegramSettingsActivity extends BaseFragment {
+         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+             switch (holder.getItemViewType()) {
+                 case VIEW_HEADER:
+-                    ((HeaderCell) holder.itemView).setText("Дизайн");
++                    ((HeaderCell) holder.itemView).setText(position == menuHeaderRow ? LocaleController.getString(R.string.CgMenuHeader) : "Дизайн");
++                    break;
++                case VIEW_TEXT:
++                    ((TextCell) holder.itemView).setTextAndIcon(LocaleController.getString(R.string.CgMenuNavigation), R.drawable.msg_reorder, false);
+                     break;
+                 case VIEW_CHECK:
+                     ((TextCheckCell) holder.itemView).setTextAndCheck("Старый дизайн", SharedSettings.oldDesign.get(), false);
+                     break;
+                 default:
+-                    ((TextInfoPrivacyCell) holder.itemView).setText("Без нижней панели, с боковым меню.");
++                    ((TextInfoPrivacyCell) holder.itemView).setText(position == menuInfoRow ? LocaleController.getString(R.string.CgMenuNavigationInfo) : "Без нижней панели, с боковым меню.");
+                     break;
+             }
+         }
+ 
+         @Override
+         public int getItemViewType(int position) {
+-            if (position == designHeaderRow) {
++            if (position == designHeaderRow || position == menuHeaderRow) {
+                 return VIEW_HEADER;
+             } else if (position == toggleDesignRow) {
+                 return VIEW_CHECK;
++            } else if (position == menuOrderRow) {
++                return VIEW_TEXT;
+             }
+             return VIEW_INFO;
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Adapters/DrawerLayoutAdapter.java b/TMessagesProj/src/main/java/org/telegram/ui/Adapters/DrawerLayoutAdapter.java
+index ea4f60e..bf76fd9 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Adapters/DrawerLayoutAdapter.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Adapters/DrawerLayoutAdapter.java
+@@ -16,6 +16,7 @@ import androidx.annotation.Keep;
+ import androidx.recyclerview.widget.RecyclerView;
+ 
+ import org.telegram.messenger.AndroidUtilities;
++import org.telegram.messenger.CookiegramDrawerConfig;
+ import org.telegram.messenger.LocaleController;
+ import org.telegram.messenger.MediaDataController;
+ import org.telegram.messenger.MessagesController;
+@@ -246,42 +247,50 @@ public class DrawerLayoutAdapter extends RecyclerListView.SelectionAdapter {
+         if (!UserConfig.getInstance(UserConfig.selectedAccount).isClientActivated()) {
+             return;
+         }
+-        int newGroupIcon = R.drawable.msg_groups;
+-        int contactsIcon = R.drawable.msg_contacts;
+-        int callsIcon = R.drawable.msg_calls;
+-        int savedIcon = R.drawable.msg_saved;
+-        int settingsIcon = R.drawable.msg_settings_old;
+-        int helpIcon = R.drawable.msg_help;
+-        UserConfig me = UserConfig.getInstance(UserConfig.selectedAccount);
+-        boolean showDivider = false;
+-        items.add(new Item(16, LocaleController.getString(R.string.MyProfile), R.drawable.left_status_profile));
+-//        if (MessagesController.getInstance(UserConfig.selectedAccount).storiesEnabled()) {
+-//            items.add(new Item(17, LocaleController.getString(R.string.ProfileStories), R.drawable.msg_menu_stories));
+-//            showDivider = true;
+-//        }
+-        showDivider = true;
++        final ArrayList<CookiegramDrawerConfig.Entry> entries = CookiegramDrawerConfig.load();
++        boolean profileVisible = false;
++        for (int i = 0; i < entries.size(); i++) {
++            CookiegramDrawerConfig.Entry entry = entries.get(i);
++            if (entry.id == 16 && !entry.hidden) {
++                profileVisible = true;
++                break;
++            }
++        }
++        // mini apps (attach menu bots) go right after "My Profile", or on top if that item is hidden
++        if (!profileVisible) {
++            addMenuBotItems();
++        }
++        for (int i = 0; i < entries.size(); i++) {
++            CookiegramDrawerConfig.Entry entry = entries.get(i);
++            if (entry.isDivider()) {
++                if (!items.isEmpty() && items.get(items.size() - 1) != null) {
++                    items.add(null); // divider
++                }
++                continue;
++            }
++            if (entry.hidden) {
++                continue;
++            }
++            items.add(new Item(entry.id, LocaleController.getString(CookiegramDrawerConfig.titleRes(entry.id)), CookiegramDrawerConfig.iconRes(entry.id)));
++            if (entry.id == 16) {
++                addMenuBotItems();
++            }
++        }
++        while (!items.isEmpty() && items.get(items.size() - 1) == null) {
++            items.remove(items.size() - 1);
++        }
++    }
++
++    private void addMenuBotItems() {
+         TLRPC.TL_attachMenuBots menuBots = MediaDataController.getInstance(UserConfig.selectedAccount).getAttachMenuBots();
+         if (menuBots != null && menuBots.bots != null) {
+             for (int i = 0; i < menuBots.bots.size(); i++) {
+                 TLRPC.TL_attachMenuBot bot = menuBots.bots.get(i);
+                 if (bot.show_in_side_menu) {
+                     items.add(new Item(bot));
+-                    showDivider = true;
+                 }
+             }
+         }
+-        if (showDivider) {
+-            items.add(null); // divider
+-        }
+-        items.add(new Item(2, LocaleController.getString(R.string.NewGroup), newGroupIcon));
+-        //items.add(new Item(3, LocaleController.getString(R.string.NewSecretChat), newSecretIcon));
+-        //items.add(new Item(4, LocaleController.getString(R.string.NewChannel), newChannelIcon));
+-        items.add(new Item(6, LocaleController.getString(R.string.Contacts), contactsIcon));
+-        items.add(new Item(10, LocaleController.getString(R.string.Calls), callsIcon));
+-        items.add(new Item(11, LocaleController.getString(R.string.SavedMessages), savedIcon));
+-        items.add(new Item(8, LocaleController.getString(R.string.Settings), settingsIcon));
+-        items.add(null); // divider
+-        items.add(new Item(13, LocaleController.getString(R.string.TelegramFeatures), helpIcon));
+     }
+ 
+     public boolean click(View view, int position) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/CookiegramMenuOrderActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/CookiegramMenuOrderActivity.java
+new file mode 100644
+index 0000000..daeb84e
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/CookiegramMenuOrderActivity.java
+@@ -0,0 +1,341 @@
++package org.telegram.ui;
++
++import android.content.Context;
++import android.graphics.Canvas;
++import android.graphics.PorterDuff;
++import android.graphics.PorterDuffColorFilter;
++import android.text.TextUtils;
++import android.util.TypedValue;
++import android.view.Gravity;
++import android.view.MotionEvent;
++import android.view.View;
++import android.view.ViewGroup;
++import android.widget.FrameLayout;
++import android.widget.ImageView;
++import android.widget.TextView;
++
++import androidx.recyclerview.widget.ItemTouchHelper;
++import androidx.recyclerview.widget.LinearLayoutManager;
++import androidx.recyclerview.widget.RecyclerView;
++
++import org.telegram.messenger.AndroidUtilities;
++import org.telegram.messenger.CookiegramDrawerConfig;
++import org.telegram.messenger.LocaleController;
++import org.telegram.messenger.R;
++import org.telegram.ui.ActionBar.ActionBar;
++import org.telegram.ui.ActionBar.BackDrawable;
++import org.telegram.ui.ActionBar.BaseFragment;
++import org.telegram.ui.ActionBar.Theme;
++import org.telegram.ui.Cells.HeaderCell;
++import org.telegram.ui.Cells.TextCell;
++import org.telegram.ui.Cells.TextInfoPrivacyCell;
++import org.telegram.ui.Components.LayoutHelper;
++import org.telegram.ui.Components.RecyclerListView;
++
++import java.util.ArrayList;
++
++/**
++ * "In-app navigation": reorder, hide/show side menu items and add dividers.
++ * Tap an item - hide/show, hold (or drag the handle) - reorder, tap a divider - remove it.
++ */
++public class CookiegramMenuOrderActivity extends BaseFragment {
++
++    private static final int VIEW_HEADER = 0, VIEW_ITEM = 1, VIEW_ACTION = 2, VIEW_INFO = 3;
++
++    private final ArrayList<CookiegramDrawerConfig.Entry> entries = new ArrayList<>();
++
++    private RecyclerListView listView;
++    private ListAdapter adapter;
++    private ItemTouchHelper itemTouchHelper;
++
++    // rows: 0 = header, 1..n = entries, n+1 = add divider, n+2 = reset, n+3 = hint
++    private int addDividerRow() {
++        return entries.size() + 1;
++    }
++
++    private int resetRow() {
++        return entries.size() + 2;
++    }
++
++    private int infoRow() {
++        return entries.size() + 3;
++    }
++
++    @Override
++    public boolean onFragmentCreate() {
++        entries.clear();
++        entries.addAll(CookiegramDrawerConfig.load());
++        return super.onFragmentCreate();
++    }
++
++    @Override
++    public View createView(Context context) {
++        actionBar.setBackButtonDrawable(new BackDrawable(false));
++        actionBar.setAllowOverlayTitle(true);
++        actionBar.setTitle(LocaleController.getString(R.string.CgMenuNavigation));
++        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
++            @Override
++            public void onItemClick(int id) {
++                if (id == -1) {
++                    finishFragment();
++                }
++            }
++        });
++
++        fragmentView = new FrameLayout(context);
++        fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
++        FrameLayout frameLayout = (FrameLayout) fragmentView;
++
++        listView = new RecyclerListView(context);
++        listView.setVerticalScrollBarEnabled(false);
++        listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
++        listView.setAdapter(adapter = new ListAdapter(context));
++        actionBar.setAdaptiveBackground(listView);
++        frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
++
++        itemTouchHelper = new ItemTouchHelper(new TouchHelperCallback());
++        itemTouchHelper.attachToRecyclerView(listView);
++
++        listView.setOnItemClickListener((view, position) -> {
++            if (position >= 1 && position <= entries.size()) {
++                int index = position - 1;
++                CookiegramDrawerConfig.Entry entry = entries.get(index);
++                if (entry.isDivider()) {
++                    entries.remove(index);
++                    adapter.notifyItemRemoved(position);
++                    adapter.notifyItemRangeChanged(position, adapter.getItemCount() - position);
++                } else {
++                    entry.hidden = !entry.hidden;
++                    adapter.notifyItemChanged(position);
++                }
++                saveAndRefresh();
++            } else if (position == addDividerRow()) {
++                entries.add(new CookiegramDrawerConfig.Entry(CookiegramDrawerConfig.DIVIDER, false));
++                adapter.notifyItemInserted(entries.size());
++                adapter.notifyItemRangeChanged(entries.size(), adapter.getItemCount() - entries.size());
++                listView.smoothScrollToPosition(entries.size());
++                saveAndRefresh();
++            } else if (position == resetRow()) {
++                CookiegramDrawerConfig.reset();
++                entries.clear();
++                entries.addAll(CookiegramDrawerConfig.load());
++                adapter.notifyDataSetChanged();
++                refreshDrawer();
++            }
++        });
++        return fragmentView;
++    }
++
++    private void saveAndRefresh() {
++        CookiegramDrawerConfig.save(entries);
++        refreshDrawer();
++    }
++
++    private void refreshDrawer() {
++        if (LaunchActivity.instance != null) {
++            LaunchActivity.instance.refreshDrawerMenu();
++        }
++    }
++
++    private class EntryCell extends FrameLayout {
++
++        private final ImageView iconView;
++        private final TextView textView;
++        final ImageView handleView;
++        private boolean needDivider;
++
++        EntryCell(Context context) {
++            super(context);
++            setWillNotDraw(false);
++            setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
++
++            iconView = new ImageView(context);
++            iconView.setScaleType(ImageView.ScaleType.CENTER);
++            iconView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteGrayIcon), PorterDuff.Mode.SRC_IN));
++            addView(iconView, LayoutHelper.createFrame(24, 24, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL, 18, 0, 18, 0));
++
++            textView = new TextView(context);
++            textView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
++            textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
++            textView.setSingleLine(true);
++            textView.setEllipsize(TextUtils.TruncateAt.END);
++            textView.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
++            addView(textView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL, 64, 0, 56, 0));
++
++            handleView = new ImageView(context);
++            handleView.setImageResource(R.drawable.list_reorder);
++            handleView.setScaleType(ImageView.ScaleType.CENTER);
++            handleView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_stickers_menu), PorterDuff.Mode.SRC_IN));
++            addView(handleView, LayoutHelper.createFrame(48, 48, (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT) | Gravity.CENTER_VERTICAL, 6, 0, 6, 0));
++        }
++
++        void set(CookiegramDrawerConfig.Entry entry, boolean divider) {
++            needDivider = divider;
++            textView.setText(LocaleController.getString(CookiegramDrawerConfig.titleRes(entry.id)));
++            iconView.setImageResource(CookiegramDrawerConfig.iconRes(entry.id));
++            float alpha = entry.hidden ? 0.4f : 1f;
++            iconView.setAlpha(alpha);
++            textView.setAlpha(alpha);
++            setWillNotDraw(!divider);
++        }
++
++        @Override
++        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
++            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(50) + (needDivider ? 1 : 0), MeasureSpec.EXACTLY));
++        }
++
++        @Override
++        protected void onDraw(Canvas canvas) {
++            if (needDivider) {
++                canvas.drawLine(LocaleController.isRTL ? 0 : AndroidUtilities.dp(64), getMeasuredHeight() - 1, getMeasuredWidth() - (LocaleController.isRTL ? AndroidUtilities.dp(64) : 0), getMeasuredHeight() - 1, Theme.dividerPaint);
++            }
++        }
++    }
++
++    private class ListAdapter extends RecyclerListView.SelectionAdapter {
++        private final Context context;
++
++        ListAdapter(Context context) {
++            this.context = context;
++        }
++
++        @Override
++        public int getItemCount() {
++            return entries.size() + 4;
++        }
++
++        @Override
++        public boolean isEnabled(RecyclerView.ViewHolder holder) {
++            int type = holder.getItemViewType();
++            return type == VIEW_ITEM || type == VIEW_ACTION;
++        }
++
++        @Override
++        public int getItemViewType(int position) {
++            if (position == 0) {
++                return VIEW_HEADER;
++            } else if (position <= entries.size()) {
++                return VIEW_ITEM;
++            } else if (position == infoRow()) {
++                return VIEW_INFO;
++            }
++            return VIEW_ACTION;
++        }
++
++        @Override
++        public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
++            View view;
++            switch (viewType) {
++                case VIEW_HEADER:
++                    view = new HeaderCell(context);
++                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
++                    break;
++                case VIEW_ITEM:
++                    view = new EntryCell(context);
++                    break;
++                case VIEW_ACTION:
++                    view = new TextCell(context);
++                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
++                    break;
++                default:
++                    view = new TextInfoPrivacyCell(context);
++                    break;
++            }
++            view.setLayoutParams(new RecyclerView.LayoutParams(RecyclerView.LayoutParams.MATCH_PARENT, RecyclerView.LayoutParams.WRAP_CONTENT));
++            return new RecyclerListView.Holder(view);
++        }
++
++        @Override
++        public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
++            switch (holder.getItemViewType()) {
++                case VIEW_HEADER:
++                    ((HeaderCell) holder.itemView).setText(LocaleController.getString(R.string.CgMenuItems));
++                    break;
++                case VIEW_ITEM: {
++                    EntryCell cell = (EntryCell) holder.itemView;
++                    cell.set(entries.get(position - 1), position < entries.size());
++                    cell.handleView.setOnTouchListener((v, event) -> {
++                        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
++                            itemTouchHelper.startDrag(holder);
++                        }
++                        return false;
++                    });
++                    break;
++                }
++                case VIEW_ACTION: {
++                    TextCell cell = (TextCell) holder.itemView;
++                    if (position == addDividerRow()) {
++                        cell.setColors(Theme.key_windowBackgroundWhiteBlueIcon, Theme.key_windowBackgroundWhiteBlueText4);
++                        cell.setTextAndIcon(LocaleController.getString(R.string.CgMenuAddDivider), R.drawable.msg_add, true);
++                    } else {
++                        cell.setColors(Theme.key_windowBackgroundWhiteGrayIcon, Theme.key_windowBackgroundWhiteBlackText);
++                        cell.setTextAndIcon(LocaleController.getString(R.string.CgMenuReset), R.drawable.msg_customize, false);
++                    }
++                    break;
++                }
++                default:
++                    ((TextInfoPrivacyCell) holder.itemView).setText(LocaleController.getString(R.string.CgMenuHint));
++                    break;
++            }
++        }
++
++        void move(int fromPosition, int toPosition) {
++            CookiegramDrawerConfig.Entry moved = entries.remove(fromPosition - 1);
++            entries.add(toPosition - 1, moved);
++            notifyItemMoved(fromPosition, toPosition);
++        }
++    }
++
++    private class TouchHelperCallback extends ItemTouchHelper.Callback {
++
++        @Override
++        public boolean isLongPressDragEnabled() {
++            return true;
++        }
++
++        @Override
++        public int getMovementFlags(RecyclerView recyclerView, RecyclerView.ViewHolder viewHolder) {
++            if (viewHolder.getItemViewType() != VIEW_ITEM) {
++                return makeMovementFlags(0, 0);
++            }
++            return makeMovementFlags(ItemTouchHelper.UP | ItemTouchHelper.DOWN, 0);
++        }
++
++        @Override
++        public boolean onMove(RecyclerView recyclerView, RecyclerView.ViewHolder source, RecyclerView.ViewHolder target) {
++            if (target.getItemViewType() != VIEW_ITEM) {
++                return false;
++            }
++            adapter.move(source.getAdapterPosition(), target.getAdapterPosition());
++            return true;
++        }
++
++        @Override
++        public void onSelectedChanged(RecyclerView.ViewHolder viewHolder, int actionState) {
++            if (actionState != ItemTouchHelper.ACTION_STATE_IDLE) {
++                listView.cancelClickRunnables(false);
++                if (viewHolder != null) {
++                    viewHolder.itemView.setPressed(true);
++                }
++            }
++            super.onSelectedChanged(viewHolder, actionState);
++        }
++
++        @Override
++        public void onSwiped(RecyclerView.ViewHolder viewHolder, int direction) {
++        }
++
++        @Override
++        public void clearView(RecyclerView recyclerView, RecyclerView.ViewHolder viewHolder) {
++            super.clearView(recyclerView, viewHolder);
++            viewHolder.itemView.setPressed(false);
++            // the divider line of the last item depends on its position
++            AndroidUtilities.runOnUIThread(() -> {
++                if (adapter != null) {
++                    adapter.notifyDataSetChanged();
++                }
++            });
++            saveAndRefresh();
++        }
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+index 931561c..b4fa5ae 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+@@ -525,6 +525,12 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
+         }
+     }
+ 
++    public void refreshDrawerMenu() {
++        if (drawerLayoutAdapter != null) {
++            drawerLayoutAdapter.notifyDataSetChanged();
++        }
++    }
++
+     private void openMyProfileFromMenu() {
+         drawerLayoutContainer.closeDrawer(true);
+         Bundle args = new Bundle();
+diff --git a/TMessagesProj/src/main/java/org/telegram/utils/settings/SharedSettings.java b/TMessagesProj/src/main/java/org/telegram/utils/settings/SharedSettings.java
+index 0fe9233..8c465fe 100644
+--- a/TMessagesProj/src/main/java/org/telegram/utils/settings/SharedSettings.java
++++ b/TMessagesProj/src/main/java/org/telegram/utils/settings/SharedSettings.java
+@@ -38,6 +38,11 @@ public final class SharedSettings {
+ 
+     public static final BooleanSetting oldDesign =
+             BooleanSetting.of("old_design", true);
++
++    /** Side menu items order/visibility, see CookiegramDrawerConfig. null = default. */
++    public static final StringSetting drawerItems =
++            StringSetting.of("drawer_items", null);
++
+     private SharedSettings() {
+     }
+ }
+diff --git a/TMessagesProj/src/main/res/values-ru/strings.xml b/TMessagesProj/src/main/res/values-ru/strings.xml
+index fc51927..9aecb3b 100644
+--- a/TMessagesProj/src/main/res/values-ru/strings.xml
++++ b/TMessagesProj/src/main/res/values-ru/strings.xml
+@@ -264,4 +264,12 @@
+     <string name="RemindTodayAt">\'Отправить сегодня в\' HH:mm</string>
+     <string name="RemindDayAt">\'Отправить\' d MMM \'в\' HH:mm</string>
+     <string name="RemindDayYearAt">\'Напомнить\' d MMM yyyy \'в\' HH:mm</string>
++    <string name="CgMenuHeader">Меню</string>
++    <string name="CgMenuNavigation">Навигация в приложении</string>
++    <string name="CgMenuNavigationInfo">Настройки бокового меню: порядок, скрытые пункты и разделители.</string>
++    <string name="CgMenuItems">Элементы меню</string>
++    <string name="CgMenuAddDivider">Добавить разделитель</string>
++    <string name="CgMenuReset">Сбросить по умолчанию</string>
++    <string name="CgMenuDivider">Разделитель</string>
++    <string name="CgMenuHint">Нажмите, чтобы скрыть или показать пункт, удерживайте для изменения порядка. Нажмите на разделитель, чтобы удалить его.</string>
+ </resources>
+\ No newline at end of file
+diff --git a/TMessagesProj/src/main/res/values/strings.xml b/TMessagesProj/src/main/res/values/strings.xml
+index a67738b..759c2c7 100644
+--- a/TMessagesProj/src/main/res/values/strings.xml
++++ b/TMessagesProj/src/main/res/values/strings.xml
+@@ -11630,4 +11630,12 @@
+     <string name="NoPaidMessagesTokenUsed">un1 used your QR code and can message you for free</string>
+     <string name="NoPaidMessagesTokenUsedOut">You used the QR code of un1 and can message them for free</string>
+     <string name="NoPaidMessagesTokenImported">You can now message **%1$s** for free.</string>
++    <string name="CgMenuHeader">Menu</string>
++    <string name="CgMenuNavigation">In-app navigation</string>
++    <string name="CgMenuNavigationInfo">Side menu settings: order, hidden items and dividers.</string>
++    <string name="CgMenuItems">Menu items</string>
++    <string name="CgMenuAddDivider">Add divider</string>
++    <string name="CgMenuReset">Reset to default</string>
++    <string name="CgMenuDivider">Divider</string>
++    <string name="CgMenuHint">Tap an item to hide or show it, hold and drag to change the order. Tap a divider to remove it.</string>
+ </resources>

@@ -15,6 +15,8 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.os.Build;
 import android.os.SystemClock;
+
+import org.telegram.utils.settings.SharedSettings;
 import android.text.Layout;
 import android.text.SpannableString;
 import android.text.SpannableStringBuilder;
@@ -369,6 +371,14 @@ public class VideoPlayerSeekBar {
             loopBack = 0;
         }
 
+        // Material 3: the inactive track starts after a gap behind the handle
+        final boolean md3Active = md3 && transitionProgress == 0f && loopBack == 0f;
+        final float md3SavedLeft = rect.left;
+        if (md3Active) {
+            final float md3HandleX = horizontalPadding + thumbWidth / 2f + (pressed ? draggingThumbX : currentThumbX);
+            rect.left = Math.min(horizontalPadding + width - thumbWidth / 2f, md3HandleX + AndroidUtilities.dp(8));
+        }
+
         // background
         rect.right = horizontalPadding + AndroidUtilities.lerp(width - thumbWidth / 2f, parentView.getWidth() - horizontalPadding * 2f, transitionProgress);
         setPaintColor(selected ? backgroundSelectedColor : backgroundColor, 1f - transitionProgress);
@@ -403,6 +413,8 @@ public class VideoPlayerSeekBar {
                 drawProgressBar(canvas, rect, paint);
             }
         }
+
+        rect.left = md3SavedLeft;
 
         int newRad = AndroidUtilities.dp(pressed ? 8 : 6);
         if (currentRadius != newRad) {
@@ -450,6 +462,11 @@ public class VideoPlayerSeekBar {
 
         // progress
         rect.right = horizontalPadding + AndroidUtilities.lerp(thumbWidth / 2f + (pressed ? draggingThumbX : currentThumbX), (parentView.getWidth() - horizontalPadding * 2f) * getProgress(), transitionProgress);
+        if (md3Active) {
+            drawMd3Progress(canvas);
+            drawTimestampLabel(canvas);
+            return;
+        }
         if (transitionProgress > 0f && rect.width() > 0) {
             // progress stroke
             strokePaint.setAlpha((int) (transitionProgress * 255 * 0.2f));
@@ -463,6 +480,62 @@ public class VideoPlayerSeekBar {
         canvas.drawCircle(rect.right, rect.centerY(), circleRadius * (1f - loopBack), paint);
 
         drawTimestampLabel(canvas);
+    }
+
+    // ---- Material 3 look: wavy active part and a vertical handle instead of the round thumb
+    private final boolean md3 = SharedSettings.md3(SharedSettings.md3Slider);
+    private final Path md3WavePath = new Path();
+    private final Paint md3WavePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private float md3Phase;
+    private long md3LastTime;
+
+    private void drawMd3Progress(Canvas canvas) {
+        final float handleX = rect.right;
+        final float centerY = rect.centerY();
+        final float stroke = Math.max(AndroidUtilities.dp(3), rect.height());
+        final float handleWidth = AndroidUtilities.dp(pressed ? 2 : 4);
+        final float handleHeight = AndroidUtilities.dp(26);
+        final float activeEnd = Math.max(rect.left, handleX - handleWidth / 2f - AndroidUtilities.dp(8));
+        final float amplitude = pressed ? 0f : AndroidUtilities.dp(3);
+        final float wavelength = AndroidUtilities.dp(26);
+        final float step = AndroidUtilities.dp(2);
+        final float twoPi = (float) (Math.PI * 2);
+
+        md3WavePaint.setStyle(Paint.Style.STROKE);
+        md3WavePaint.setStrokeCap(Paint.Cap.ROUND);
+        md3WavePaint.setStrokeWidth(stroke);
+        md3WavePaint.setColor(progressColor);
+        md3WavePath.rewind();
+        for (float x = rect.left; ; x += step) {
+            final float px = Math.min(x, activeEnd);
+            final float envelope = Math.min(1f, (px - rect.left) / wavelength);
+            final float py = centerY + (float) Math.sin((px - rect.left) / wavelength * twoPi - md3Phase) * amplitude * envelope;
+            if (px == rect.left) {
+                md3WavePath.moveTo(px, py);
+            } else {
+                md3WavePath.lineTo(px, py);
+            }
+            if (px >= activeEnd) {
+                break;
+            }
+        }
+        canvas.drawPath(md3WavePath, md3WavePaint);
+
+        setPaintColor(circleColor, 1f);
+        AndroidUtilities.rectTmp.set(handleX - handleWidth / 2f, centerY - handleHeight / 2f, handleX + handleWidth / 2f, centerY + handleHeight / 2f);
+        canvas.drawRoundRect(AndroidUtilities.rectTmp, handleWidth / 2f, handleWidth / 2f, paint);
+
+        final long now = SystemClock.elapsedRealtime();
+        if (md3LastTime != 0) {
+            md3Phase += (now - md3LastTime) / 1000f * 5.2f;
+            if (md3Phase > Math.PI * 2000) {
+                md3Phase = 0;
+            }
+        }
+        md3LastTime = now;
+        if (!pressed && parentView != null) {
+            parentView.postInvalidateOnAnimation();
+        }
     }
 
     private float timestampsAppearing = 0;

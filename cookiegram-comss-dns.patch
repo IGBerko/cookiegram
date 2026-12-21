@@ -1,0 +1,725 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java b/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java
+index d197db2..f187328 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java
+@@ -356,6 +356,7 @@ public class ApplicationLoader extends Application {
+         ProxyRotationController.init();
+         CookiegramBadges.init();
+         CookiegramUpdater.init();
++        CookiegramDns.init();
+ 
+ 
+         //if (BuildConfig.DEBUG_PRIVATE_VERSION) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramDns.java b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramDns.java
+new file mode 100644
+index 0000000..b82bc97
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramDns.java
+@@ -0,0 +1,422 @@
++package org.telegram.messenger;
++
++import androidx.webkit.ProxyConfig;
++import androidx.webkit.ProxyController;
++import androidx.webkit.WebViewFeature;
++
++import org.telegram.utils.settings.SharedSettings;
++
++import java.io.ByteArrayOutputStream;
++import java.io.DataOutputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.io.OutputStream;
++import java.net.HttpURLConnection;
++import java.net.InetAddress;
++import java.net.InetSocketAddress;
++import java.net.ServerSocket;
++import java.net.Socket;
++import java.net.URL;
++import java.net.UnknownHostException;
++import java.nio.charset.StandardCharsets;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.concurrent.Callable;
++import java.util.concurrent.ConcurrentHashMap;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
++import java.util.concurrent.Future;
++import java.util.concurrent.TimeUnit;
++
++/**
++ * Comss DNS (DNS-over-HTTPS) for the in-app browser, mini apps and every other WebView of the app.
++ * <p>
++ * A tiny proxy listens on 127.0.0.1 and is set as the WebView proxy (androidx.webkit ProxyController).
++ * It only resolves the host names through https://dns.comss.one/dns-query and tunnels the bytes:
++ * HTTPS stays end-to-end encrypted between the page and the site. If the DoH server does not answer,
++ * the system resolver is used, so pages keep working.
++ */
++public final class CookiegramDns {
++
++    private static final String DOH_URL = "https://dns.comss.one/dns-query";
++
++    private static ServerSocket server;
++    private static ExecutorService pool;
++    private static int port;
++
++    private static final ConcurrentHashMap<String, Cached> cache = new ConcurrentHashMap<>();
++
++    private static class Cached {
++        final List<InetAddress> addresses;
++        final long expires;
++
++        Cached(List<InetAddress> addresses, long expires) {
++            this.addresses = addresses;
++            this.expires = expires;
++        }
++    }
++
++    private CookiegramDns() {
++    }
++
++    public static void init() {
++        Utilities.globalQueue.postRunnable(CookiegramDns::apply);
++    }
++
++    /** Re-reads the setting: starts the proxy and sets the WebView override, or removes it. */
++    public static void applyAsync() {
++        Utilities.globalQueue.postRunnable(CookiegramDns::apply);
++    }
++
++    private static synchronized void apply() {
++        try {
++            if (SharedSettings.comssDns.get()) {
++                ensureServer();
++                setOverride();
++            } else {
++                clearOverride();
++            }
++        } catch (Throwable e) {
++            FileLog.e(e);
++        }
++    }
++
++    private static void setOverride() {
++        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
++            return;
++        }
++        ProxyConfig config = new ProxyConfig.Builder()
++                .addProxyRule("127.0.0.1:" + port)
++                .addBypassRule("localhost")
++                .addBypassRule("127.0.0.1")
++                .build();
++        ProxyController.getInstance().setProxyOverride(config, Runnable::run, () -> {
++        });
++    }
++
++    private static void clearOverride() {
++        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
++            return;
++        }
++        ProxyController.getInstance().clearProxyOverride(Runnable::run, () -> {
++        });
++    }
++
++    // ------------------------------------------------------------------ local proxy
++
++    private static void ensureServer() throws IOException {
++        if (server != null && !server.isClosed()) {
++            return;
++        }
++        server = new ServerSocket(0, 64, InetAddress.getByName("127.0.0.1"));
++        port = server.getLocalPort();
++        pool = Executors.newCachedThreadPool(r -> {
++            Thread t = new Thread(r, "cookiegram-dns");
++            t.setDaemon(true);
++            return t;
++        });
++        final ServerSocket socket = server;
++        Thread acceptor = new Thread(() -> {
++            while (!socket.isClosed()) {
++                try {
++                    final Socket client = socket.accept();
++                    pool.execute(() -> handle(client));
++                } catch (IOException e) {
++                    break;
++                }
++            }
++        }, "cookiegram-dns-accept");
++        acceptor.setDaemon(true);
++        acceptor.start();
++    }
++
++    private static void handle(Socket client) {
++        Socket upstream = null;
++        try {
++            client.setTcpNoDelay(true);
++            InputStream in = client.getInputStream();
++            OutputStream out = client.getOutputStream();
++            String head = readHead(in);
++            if (head == null) {
++                return;
++            }
++            String[] lines = head.split("\r\n");
++            String[] first = lines[0].split(" ");
++            if (first.length < 3) {
++                return;
++            }
++            if (first[0].equalsIgnoreCase("CONNECT")) {
++                String target = first[1];
++                int colon = target.lastIndexOf(':');
++                String host = colon > 0 ? target.substring(0, colon) : target;
++                int targetPort = colon > 0 ? Integer.parseInt(target.substring(colon + 1)) : 443;
++                if (host.startsWith("[") && host.endsWith("]")) {
++                    host = host.substring(1, host.length() - 1);
++                }
++                upstream = connect(host, targetPort);
++                out.write("HTTP/1.1 200 Connection Established\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
++                out.flush();
++            } else {
++                URL url = new URL(first[1]);
++                int targetPort = url.getPort() > 0 ? url.getPort() : 80;
++                upstream = connect(url.getHost(), targetPort);
++                String path = url.getFile();
++                if (path == null || path.isEmpty()) {
++                    path = "/";
++                }
++                StringBuilder request = new StringBuilder();
++                request.append(first[0]).append(' ').append(path).append(' ').append(first[2]).append("\r\n");
++                for (int i = 1; i < lines.length; i++) {
++                    String line = lines[i];
++                    String lower = line.toLowerCase();
++                    if (line.isEmpty() || lower.startsWith("proxy-connection:") || lower.startsWith("connection:")) {
++                        continue;
++                    }
++                    request.append(line).append("\r\n");
++                }
++                request.append("Connection: close\r\n\r\n");
++                upstream.getOutputStream().write(request.toString().getBytes(StandardCharsets.ISO_8859_1));
++                upstream.getOutputStream().flush();
++            }
++            pipe(client, upstream);
++        } catch (Throwable ignore) {
++            // the page will simply retry / show its own error
++        } finally {
++            closeQuietly(upstream);
++            closeQuietly(client);
++        }
++    }
++
++    private static String readHead(InputStream in) throws IOException {
++        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
++        int state = 0;
++        while (buffer.size() < 16 * 1024) {
++            int b = in.read();
++            if (b < 0) {
++                return null;
++            }
++            buffer.write(b);
++            if (b == '\r' && (state == 0 || state == 2)) {
++                state++;
++            } else if (b == '\n' && (state == 1 || state == 3)) {
++                state++;
++                if (state == 4) {
++                    return new String(buffer.toByteArray(), StandardCharsets.ISO_8859_1);
++                }
++            } else {
++                state = 0;
++            }
++        }
++        return null;
++    }
++
++    private static void pipe(final Socket a, final Socket b) throws IOException {
++        Thread back = new Thread(() -> {
++            copy(b, a);
++            closeQuietly(a);
++            closeQuietly(b);
++        }, "cookiegram-dns-pipe");
++        back.setDaemon(true);
++        back.start();
++        copy(a, b);
++        closeQuietly(a);
++        closeQuietly(b);
++    }
++
++    private static void copy(Socket from, Socket to) {
++        try {
++            InputStream in = from.getInputStream();
++            OutputStream out = to.getOutputStream();
++            byte[] buffer = new byte[16 * 1024];
++            int n;
++            while ((n = in.read(buffer)) >= 0) {
++                out.write(buffer, 0, n);
++                out.flush();
++            }
++        } catch (IOException ignore) {
++        }
++    }
++
++    private static void closeQuietly(Socket socket) {
++        if (socket != null) {
++            try {
++                socket.close();
++            } catch (IOException ignore) {
++            }
++        }
++    }
++
++    private static Socket connect(String host, int targetPort) throws IOException {
++        IOException last = null;
++        for (InetAddress address : resolve(host)) {
++            Socket socket = new Socket();
++            try {
++                socket.connect(new InetSocketAddress(address, targetPort), 8000);
++                socket.setTcpNoDelay(true);
++                return socket;
++            } catch (IOException e) {
++                last = e;
++                closeQuietly(socket);
++            }
++        }
++        throw last != null ? last : new UnknownHostException(host);
++    }
++
++    // ------------------------------------------------------------------ DNS-over-HTTPS
++
++    private static List<InetAddress> resolve(String host) throws IOException {
++        if (host.indexOf(':') >= 0 || host.matches("\\d+\\.\\d+\\.\\d+\\.\\d+")) {
++            List<InetAddress> literal = new ArrayList<>();
++            literal.add(InetAddress.getByName(host));
++            return literal;
++        }
++        final String key = host.toLowerCase();
++        Cached cached = cache.get(key);
++        if (cached != null && cached.expires > System.currentTimeMillis()) {
++            return cached.addresses;
++        }
++        try {
++            final long[] minTtl = {Long.MAX_VALUE};
++            List<InetAddress> addresses = dohResolve(host, minTtl);
++            if (!addresses.isEmpty()) {
++                if (cache.size() > 1000) {
++                    cache.clear();
++                }
++                long ttl = Math.max(30, Math.min(600, minTtl[0] == Long.MAX_VALUE ? 60 : minTtl[0]));
++                cache.put(key, new Cached(addresses, System.currentTimeMillis() + ttl * 1000L));
++                return addresses;
++            }
++        } catch (Throwable e) {
++            FileLog.e(e);
++        }
++        // fallback: the system resolver
++        List<InetAddress> system = new ArrayList<>();
++        for (InetAddress address : InetAddress.getAllByName(host)) {
++            system.add(address);
++        }
++        return system;
++    }
++
++    private static List<InetAddress> dohResolve(final String host, final long[] minTtl) throws Exception {
++        Future<List<InetAddress>> v4 = pool.submit(new Callable<List<InetAddress>>() {
++            @Override
++            public List<InetAddress> call() throws Exception {
++                return query(host, 1, minTtl);
++            }
++        });
++        Future<List<InetAddress>> v6 = pool.submit(new Callable<List<InetAddress>>() {
++            @Override
++            public List<InetAddress> call() throws Exception {
++                return query(host, 28, minTtl);
++            }
++        });
++        List<InetAddress> result = new ArrayList<>();
++        try {
++            result.addAll(v4.get(6, TimeUnit.SECONDS));
++        } catch (Exception ignore) {
++        }
++        try {
++            result.addAll(v6.get(6, TimeUnit.SECONDS));
++        } catch (Exception ignore) {
++        }
++        return result;
++    }
++
++    private static List<InetAddress> query(String host, int type, long[] minTtl) throws Exception {
++        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
++        DataOutputStream d = new DataOutputStream(bytes);
++        d.writeShort(0);        // id
++        d.writeShort(0x0100);   // recursion desired
++        d.writeShort(1);        // questions
++        d.writeShort(0);
++        d.writeShort(0);
++        d.writeShort(0);
++        for (String label : host.split("\\.")) {
++            byte[] raw = label.getBytes(StandardCharsets.US_ASCII);
++            d.writeByte(raw.length);
++            d.write(raw);
++        }
++        d.writeByte(0);
++        d.writeShort(type);
++        d.writeShort(1);        // class IN
++
++        HttpURLConnection connection = (HttpURLConnection) new URL(DOH_URL).openConnection();
++        try {
++            connection.setRequestMethod("POST");
++            connection.setConnectTimeout(5000);
++            connection.setReadTimeout(5000);
++            connection.setDoOutput(true);
++            connection.setRequestProperty("Content-Type", "application/dns-message");
++            connection.setRequestProperty("Accept", "application/dns-message");
++            connection.getOutputStream().write(bytes.toByteArray());
++            if (connection.getResponseCode() != 200) {
++                throw new IOException("DoH status " + connection.getResponseCode());
++            }
++            ByteArrayOutputStream body = new ByteArrayOutputStream();
++            try (InputStream in = connection.getInputStream()) {
++                byte[] buffer = new byte[2048];
++                int n;
++                while ((n = in.read(buffer)) >= 0) {
++                    body.write(buffer, 0, n);
++                    if (body.size() > 64 * 1024) {
++                        throw new IOException("DoH answer is too big");
++                    }
++                }
++            }
++            return parse(body.toByteArray(), minTtl);
++        } finally {
++            connection.disconnect();
++        }
++    }
++
++    private static List<InetAddress> parse(byte[] r, long[] minTtl) throws IOException {
++        List<InetAddress> result = new ArrayList<>();
++        if (r.length < 12 || (r[3] & 0x0f) != 0) {
++            return result;
++        }
++        final int questions = u16(r, 4);
++        final int answers = u16(r, 6);
++        int pos = 12;
++        for (int i = 0; i < questions; i++) {
++            pos = skipName(r, pos) + 4;
++        }
++        for (int i = 0; i < answers && pos + 10 <= r.length; i++) {
++            pos = skipName(r, pos);
++            final int type = u16(r, pos);
++            final long ttl = ((long) u16(r, pos + 4) << 16) | u16(r, pos + 6);
++            final int length = u16(r, pos + 8);
++            pos += 10;
++            if (pos + length > r.length) {
++                break;
++            }
++            if ((type == 1 && length == 4) || (type == 28 && length == 16)) {
++                byte[] raw = new byte[length];
++                System.arraycopy(r, pos, raw, 0, length);
++                result.add(InetAddress.getByAddress(raw));
++                synchronized (minTtl) {
++                    minTtl[0] = Math.min(minTtl[0], ttl);
++                }
++            }
++            pos += length;
++        }
++        return result;
++    }
++
++    private static int u16(byte[] r, int pos) {
++        return ((r[pos] & 0xff) << 8) | (r[pos + 1] & 0xff);
++    }
++
++    private static int skipName(byte[] r, int pos) {
++        while (pos < r.length) {
++            final int length = r[pos] & 0xff;
++            if (length == 0) {
++                return pos + 1;
++            }
++            if ((length & 0xc0) == 0xc0) {
++                return pos + 2;
++            }
++            pos += length + 1;
++        }
++        return pos;
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java
+index 4ab689c..5ee2add 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java
+@@ -57,6 +57,7 @@ public class CookiegramSettingsActivity extends BaseFragment {
+     private int categoriesHeaderRow;
+     private int appearanceRow;
+     private int chatsRow;
++    private int browserRow;
+     private int categoriesShadowRow;
+     private int linksHeaderRow;
+     private int channelRow;
+@@ -66,6 +67,7 @@ public class CookiegramSettingsActivity extends BaseFragment {
+     // deep link (t.me/cookiesettings?design/...) that belongs to a sub page: opened once the hub is on screen
+     private String pendingKey;
+     private boolean pendingChats;
++    private boolean pendingBrowser;
+ 
+     public CookiegramSettingsActivity() {
+         this(null);
+@@ -80,6 +82,9 @@ public class CookiegramSettingsActivity extends BaseFragment {
+             } else if (key.startsWith("chats")) {
+                 pendingKey = key;
+                 pendingChats = true;
++            } else if (key.startsWith("browser")) {
++                pendingKey = key;
++                pendingBrowser = true;
+             }
+         }
+     }
+@@ -92,6 +97,7 @@ public class CookiegramSettingsActivity extends BaseFragment {
+         categoriesHeaderRow = rowCount++;
+         appearanceRow = rowCount++;
+         chatsRow = rowCount++;
++        browserRow = rowCount++;
+         categoriesShadowRow = rowCount++;
+         linksHeaderRow = rowCount++;
+         channelRow = rowCount++;
+@@ -129,6 +135,8 @@ public class CookiegramSettingsActivity extends BaseFragment {
+                 presentFragment(new CookiegramAppearanceActivity());
+             } else if (position == chatsRow) {
+                 presentFragment(new CookiegramChatsActivity());
++            } else if (position == browserRow) {
++                presentFragment(new CookiegramBrowserActivity());
+             } else if (position == channelRow) {
+                 Browser.openUrl(context, CHANNEL_URL);
+             } else if (position == chatRow) {
+@@ -144,7 +152,9 @@ public class CookiegramSettingsActivity extends BaseFragment {
+         if (isOpen && !backward && pendingKey != null) {
+             String key = pendingKey;
+             pendingKey = null;
+-            if (pendingChats) {
++            if (pendingBrowser) {
++                presentFragment(new CookiegramBrowserActivity(key));
++            } else if (pendingChats) {
+                 presentFragment(new CookiegramChatsActivity(key));
+             } else {
+                 presentFragment(new CookiegramAppearanceActivity(key.equals("appearance") ? null : key));
+@@ -242,7 +252,7 @@ public class CookiegramSettingsActivity extends BaseFragment {
+         @Override
+         public boolean isEnabled(RecyclerView.ViewHolder holder) {
+             int position = holder.getAdapterPosition();
+-            return position == appearanceRow || position == chatsRow || position == channelRow || position == chatRow;
++            return position == appearanceRow || position == chatsRow || position == browserRow || position == channelRow || position == chatRow;
+         }
+ 
+         @Override
+@@ -291,7 +301,9 @@ public class CookiegramSettingsActivity extends BaseFragment {
+                     if (position == appearanceRow) {
+                         cell.setTextAndIcon(LocaleController.getString(R.string.CgAppearance), R.drawable.msg_theme, true);
+                     } else if (position == chatsRow) {
+-                        cell.setTextAndIcon(LocaleController.getString(R.string.CgChats), R.drawable.msg_msgbubble, false);
++                        cell.setTextAndIcon(LocaleController.getString(R.string.CgChats), R.drawable.msg_msgbubble, true);
++                    } else if (position == browserRow) {
++                        cell.setTextAndIcon(LocaleController.getString(R.string.CgBrowser), R.drawable.msg_language, false);
+                     } else if (position == channelRow) {
+                         cell.setTextAndValueAndIcon(LocaleController.getString(R.string.CgLinkChannel), CHANNEL_HANDLE, R.drawable.msg_channel, true);
+                     } else if (position == chatRow) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/CookiegramBrowserActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/CookiegramBrowserActivity.java
+new file mode 100644
+index 0000000..f46b88a
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/CookiegramBrowserActivity.java
+@@ -0,0 +1,161 @@
++package org.telegram.ui;
++
++import android.animation.Animator;
++import android.animation.AnimatorListenerAdapter;
++import android.animation.ArgbEvaluator;
++import android.animation.ValueAnimator;
++import android.content.Context;
++import android.view.View;
++import android.view.ViewGroup;
++import android.widget.FrameLayout;
++
++import androidx.core.graphics.ColorUtils;
++import androidx.recyclerview.widget.LinearLayoutManager;
++import androidx.recyclerview.widget.RecyclerView;
++
++import org.telegram.messenger.AndroidUtilities;
++import org.telegram.messenger.CookiegramDns;
++import org.telegram.messenger.LocaleController;
++import org.telegram.messenger.R;
++import org.telegram.ui.ActionBar.ActionBar;
++import org.telegram.ui.ActionBar.BackDrawable;
++import org.telegram.ui.ActionBar.BaseFragment;
++import org.telegram.ui.ActionBar.Theme;
++import org.telegram.ui.Cells.TextCheckCell;
++import org.telegram.ui.Cells.TextInfoPrivacyCell;
++import org.telegram.ui.Components.LayoutHelper;
++import org.telegram.ui.Components.RecyclerListView;
++import org.telegram.utils.settings.SharedSettings;
++
++/** Cookiegram settings: browser (Comss DNS). */
++public class CookiegramBrowserActivity extends BaseFragment {
++
++    private static final int ROW_DNS = 0;
++
++    private RecyclerListView listView;
++    private final String highlightKey;
++
++    public CookiegramBrowserActivity() {
++        this(null);
++    }
++
++    public CookiegramBrowserActivity(String highlightKey) {
++        this.highlightKey = highlightKey;
++    }
++
++    // New setting: add a row and a case here (link: t.me/cookiesettings?browser/<name>)
++    private int rowForKey(String key) {
++        if ("browser/dns".equals(key)) {
++            return ROW_DNS;
++        }
++        return -1;
++    }
++
++    @Override
++    public View createView(Context context) {
++        actionBar.setBackButtonDrawable(new BackDrawable(false));
++        actionBar.setAllowOverlayTitle(true);
++        actionBar.setTitle(LocaleController.getString(R.string.CgBrowser));
++        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
++            @Override
++            public void onItemClick(int id) {
++                if (id == -1) {
++                    finishFragment();
++                }
++            }
++        });
++
++        fragmentView = new FrameLayout(context);
++        fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
++        FrameLayout frameLayout = (FrameLayout) fragmentView;
++
++        listView = new RecyclerListView(context);
++        listView.setVerticalScrollBarEnabled(false);
++        listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
++        listView.setAdapter(new ListAdapter(context));
++        actionBar.setAdaptiveBackground(listView);
++        frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
++
++        listView.setOnItemClickListener((view, position) -> {
++            if (position == ROW_DNS) {
++                boolean value = SharedSettings.comssDns.toggle();
++                ((TextCheckCell) view).setChecked(value);
++                CookiegramDns.applyAsync();
++            }
++        });
++
++        final int target = rowForKey(highlightKey);
++        if (target >= 0) {
++            AndroidUtilities.runOnUIThread(() -> flashRow(target), 400);
++        }
++        return fragmentView;
++    }
++
++    private void flashRow(int position) {
++        if (listView == null) {
++            return;
++        }
++        RecyclerView.ViewHolder holder = listView.findViewHolderForAdapterPosition(position);
++        if (holder == null) {
++            return;
++        }
++        final View view = holder.itemView;
++        final int base = Theme.getColor(Theme.key_windowBackgroundWhite);
++        final int accent = ColorUtils.blendARGB(base, Theme.getColor(Theme.key_windowBackgroundWhiteBlueHeader), 0.25f);
++        ValueAnimator animator = ValueAnimator.ofObject(new ArgbEvaluator(), base, accent, base, accent, base);
++        animator.setDuration(1600);
++        animator.addUpdateListener(a -> view.setBackgroundColor((int) a.getAnimatedValue()));
++        animator.addListener(new AnimatorListenerAdapter() {
++            @Override
++            public void onAnimationEnd(Animator animation) {
++                view.setBackgroundColor(base);
++            }
++        });
++        animator.start();
++    }
++
++    private class ListAdapter extends RecyclerListView.SelectionAdapter {
++        private final Context context;
++
++        ListAdapter(Context context) {
++            this.context = context;
++        }
++
++        @Override
++        public int getItemCount() {
++            return 2;
++        }
++
++        @Override
++        public boolean isEnabled(RecyclerView.ViewHolder holder) {
++            return holder.getAdapterPosition() == ROW_DNS;
++        }
++
++        @Override
++        public int getItemViewType(int position) {
++            return position == ROW_DNS ? 0 : 1;
++        }
++
++        @Override
++        public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
++            View view;
++            if (viewType == 0) {
++                view = new TextCheckCell(context);
++                view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
++            } else {
++                view = new TextInfoPrivacyCell(context);
++            }
++            view.setLayoutParams(new RecyclerView.LayoutParams(RecyclerView.LayoutParams.MATCH_PARENT, RecyclerView.LayoutParams.WRAP_CONTENT));
++            return new RecyclerListView.Holder(view);
++        }
++
++        @Override
++        public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
++            if (position == ROW_DNS) {
++                ((TextCheckCell) holder.itemView).setTextAndCheck(LocaleController.getString(R.string.CgDns), SharedSettings.comssDns.get(), false);
++            } else {
++                ((TextInfoPrivacyCell) holder.itemView).setText(LocaleController.getString(R.string.CgDnsInfo));
++            }
++        }
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/utils/settings/SharedSettings.java b/TMessagesProj/src/main/java/org/telegram/utils/settings/SharedSettings.java
+index e62d482..ad24784 100644
+--- a/TMessagesProj/src/main/java/org/telegram/utils/settings/SharedSettings.java
++++ b/TMessagesProj/src/main/java/org/telegram/utils/settings/SharedSettings.java
+@@ -57,6 +57,10 @@ public final class SharedSettings {
+     public static final BooleanSetting md3Loaders =
+             BooleanSetting.of("md3_loaders", true);
+ 
++    /** Comss DNS (DNS-over-HTTPS) for the in-app browser and web views */
++    public static final BooleanSetting comssDns =
++            BooleanSetting.of("comss_dns", true);
++
+     /** "128*8=" in the input field turns into "128*8=1024" */
+     public static final BooleanSetting calcInInput =
+             BooleanSetting.of("calc_in_input", true);
+diff --git a/TMessagesProj/src/main/res/values-ru/strings.xml b/TMessagesProj/src/main/res/values-ru/strings.xml
+index 49961a1..3cdabeb 100644
+--- a/TMessagesProj/src/main/res/values-ru/strings.xml
++++ b/TMessagesProj/src/main/res/values-ru/strings.xml
+@@ -302,4 +302,7 @@
+     <string name="CgMegatronAlready">Мегатрон уже у вас. Загляните в настройки иконки.</string>
+     <string name="CgMegatronLeft">Почти… (%1$d)</string>
+     <string name="CgMd3Loader">Индикаторы загрузки</string>
++    <string name="CgBrowser">Браузер</string>
++    <string name="CgDns">Comss DNS (DNS-over-HTTPS)</string>
++    <string name="CgDnsInfo">Адреса сайтов во встроенном браузере и мини-приложениях определяются через зашифрованный DNS-сервер Comss: https://dns.comss.one/dns-query. Если сервер не отвечает, используется обычный DNS.</string>
+ </resources>
+\ No newline at end of file
+diff --git a/TMessagesProj/src/main/res/values/strings.xml b/TMessagesProj/src/main/res/values/strings.xml
+index 2788474..6a6db77 100644
+--- a/TMessagesProj/src/main/res/values/strings.xml
++++ b/TMessagesProj/src/main/res/values/strings.xml
+@@ -11668,4 +11668,7 @@
+     <string name="CgMegatronAlready">Megatron is already yours. Check the app icon settings.</string>
+     <string name="CgMegatronLeft">Almost there… (%1$d)</string>
+     <string name="CgMd3Loader">Loading indicators</string>
++    <string name="CgBrowser">Browser</string>
++    <string name="CgDns">Comss DNS (DNS-over-HTTPS)</string>
++    <string name="CgDnsInfo">Site addresses in the built-in browser and mini apps are resolved through the encrypted Comss DNS server https://dns.comss.one/dns-query. If the server does not answer, the usual DNS is used.</string>
+ </resources>

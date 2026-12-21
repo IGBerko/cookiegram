@@ -1,0 +1,103 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramBranding.java b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramBranding.java
+new file mode 100644
+index 0000000..75548d4
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramBranding.java
+@@ -0,0 +1,43 @@
++package org.telegram.messenger;
++
++/**
++ * Shows "Cookiegram" instead of "Telegram" in all UI strings (built-in and server language packs).
++ * The names of Telegram's own paid services and of the official apps are kept, so nothing is promised
++ * that Cookiegram does not sell, and links / handles are never touched.
++ */
++public final class CookiegramBranding {
++
++    private static final String FROM = "Telegram";
++    private static final String TO = "Cookiegram";
++
++    // phrases that must stay as they are
++    private static final String[] KEEP = {
++            "Telegram Premium", "Telegram Business", "Telegram Stars", "Telegram Gifts", "Telegram Ads",
++            "Telegram Passport", "Telegram Web", "Telegram Desktop", "Telegram X", "Telegram Android",
++            "@Telegram", "/Telegram", "telegram.org", "Telegram.org", "t.me/Telegram"
++    };
++
++    private CookiegramBranding() {
++    }
++
++    public static String apply(String value) {
++        if (value == null || value.indexOf(FROM) < 0) {
++            return value;
++        }
++        String result = value;
++        boolean protectedAny = false;
++        for (int i = 0; i < KEEP.length; i++) {
++            if (result.contains(KEEP[i])) {
++                result = result.replace(KEEP[i], "\u0001" + i + "\u0002");
++                protectedAny = true;
++            }
++        }
++        result = result.replace(FROM, TO);
++        if (protectedAny) {
++            for (int i = 0; i < KEEP.length; i++) {
++                result = result.replace("\u0001" + i + "\u0002", KEEP[i]);
++            }
++        }
++        return result;
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/LocaleController.java b/TMessagesProj/src/main/java/org/telegram/messenger/LocaleController.java
+index 8074337..cf9f3c6 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/LocaleController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/LocaleController.java
+@@ -4442,6 +4442,10 @@ public class LocaleController {
+ 
+     @Nullable
+     private String getStringV2(String key, @StringRes int stringRes, String fallback) {
++        return CookiegramBranding.apply(getStringV2Raw(key, stringRes, fallback));
++    }
++
++    private String getStringV2Raw(String key, @StringRes int stringRes, String fallback) {
+         final Context context = ApplicationLoader.applicationContext;
+         String value;
+ 
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/DrawerProfileCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/DrawerProfileCell.java
+index facaf4c..b667f48 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/DrawerProfileCell.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/DrawerProfileCell.java
+@@ -234,10 +234,10 @@ public class DrawerProfileCell extends FrameLayout implements NotificationCenter
+             darkThemeView.playAnimation();
+         }
+         darkThemeView.setOnClickListener(v -> {
+-            if (switchingTheme) {
++            if (DialogsActivity.switchingTheme) {
+                 return;
+             }
+-            switchingTheme = true;
++            DialogsActivity.switchingTheme = true;
+             SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("themeconfig", Activity.MODE_PRIVATE);
+             String dayThemeName = preferences.getString("lastDayTheme", "Blue");
+             if (Theme.getTheme(dayThemeName) == null || Theme.getTheme(dayThemeName).isDark()) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+index 81324ac..fa4daf1 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+@@ -7650,6 +7650,17 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
+             dialog.setCanceledOnTouchOutside(false);
+         } else if (id == NotificationCenter.didSetNewTheme) {
+             Boolean nightTheme = (Boolean) args[0];
++            if (sideMenu != null) {
++                final int menuBackground = Theme.getColor(Theme.key_chats_menuBackground);
++                sideMenu.setBackgroundColor(menuBackground);
++                if (sideMenuContainer != null) {
++                    sideMenuContainer.setBackgroundColor(menuBackground);
++                }
++                sideMenu.setListSelectorColor(Theme.getColor(Theme.key_listSelector));
++                if (sideMenu.getAdapter() != null) {
++                    sideMenu.getAdapter().notifyDataSetChanged();
++                }
++            }
+             if (!nightTheme) {
+                 try {
+                     setTaskDescription(new ActivityManager.TaskDescription(null, null, Theme.getColor(Theme.key_actionBarDefault) | 0xff000000));

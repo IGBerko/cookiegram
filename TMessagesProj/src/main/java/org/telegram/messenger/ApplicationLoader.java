@@ -356,6 +356,7 @@ public class ApplicationLoader extends Application {
         ProxyRotationController.init();
         CookiegramBadges.init();
         CookiegramUpdater.init();
+        CookiegramDns.init();
 
 
         //if (BuildConfig.DEBUG_PRIVATE_VERSION) {

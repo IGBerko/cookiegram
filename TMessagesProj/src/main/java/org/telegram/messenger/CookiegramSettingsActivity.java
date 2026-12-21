@@ -57,6 +57,7 @@ public class CookiegramSettingsActivity extends BaseFragment {
     private int categoriesHeaderRow;
     private int appearanceRow;
     private int chatsRow;
+    private int browserRow;
     private int categoriesShadowRow;
     private int linksHeaderRow;
     private int channelRow;
@@ -66,6 +67,7 @@ public class CookiegramSettingsActivity extends BaseFragment {
     // deep link (t.me/cookiesettings?design/...) that belongs to a sub page: opened once the hub is on screen
     private String pendingKey;
     private boolean pendingChats;
+    private boolean pendingBrowser;
 
     public CookiegramSettingsActivity() {
         this(null);
@@ -80,6 +82,9 @@ public class CookiegramSettingsActivity extends BaseFragment {
             } else if (key.startsWith("chats")) {
                 pendingKey = key;
                 pendingChats = true;
+            } else if (key.startsWith("browser")) {
+                pendingKey = key;
+                pendingBrowser = true;
             }
         }
     }
@@ -92,6 +97,7 @@ public class CookiegramSettingsActivity extends BaseFragment {
         categoriesHeaderRow = rowCount++;
         appearanceRow = rowCount++;
         chatsRow = rowCount++;
+        browserRow = rowCount++;
         categoriesShadowRow = rowCount++;
         linksHeaderRow = rowCount++;
         channelRow = rowCount++;
@@ -129,6 +135,8 @@ public class CookiegramSettingsActivity extends BaseFragment {
                 presentFragment(new CookiegramAppearanceActivity());
             } else if (position == chatsRow) {
                 presentFragment(new CookiegramChatsActivity());
+            } else if (position == browserRow) {
+                presentFragment(new CookiegramBrowserActivity());
             } else if (position == channelRow) {
                 Browser.openUrl(context, CHANNEL_URL);
             } else if (position == chatRow) {
@@ -144,7 +152,9 @@ public class CookiegramSettingsActivity extends BaseFragment {
         if (isOpen && !backward && pendingKey != null) {
             String key = pendingKey;
             pendingKey = null;
-            if (pendingChats) {
+            if (pendingBrowser) {
+                presentFragment(new CookiegramBrowserActivity(key));
+            } else if (pendingChats) {
                 presentFragment(new CookiegramChatsActivity(key));
             } else {
                 presentFragment(new CookiegramAppearanceActivity(key.equals("appearance") ? null : key));
@@ -242,7 +252,7 @@ public class CookiegramSettingsActivity extends BaseFragment {
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
             int position = holder.getAdapterPosition();
-            return position == appearanceRow || position == chatsRow || position == channelRow || position == chatRow;
+            return position == appearanceRow || position == chatsRow || position == browserRow || position == channelRow || position == chatRow;
         }
 
         @Override
@@ -291,7 +301,9 @@ public class CookiegramSettingsActivity extends BaseFragment {
                     if (position == appearanceRow) {
                         cell.setTextAndIcon(LocaleController.getString(R.string.CgAppearance), R.drawable.msg_theme, true);
                     } else if (position == chatsRow) {
-                        cell.setTextAndIcon(LocaleController.getString(R.string.CgChats), R.drawable.msg_msgbubble, false);
+                        cell.setTextAndIcon(LocaleController.getString(R.string.CgChats), R.drawable.msg_msgbubble, true);
+                    } else if (position == browserRow) {
+                        cell.setTextAndIcon(LocaleController.getString(R.string.CgBrowser), R.drawable.msg_language, false);
                     } else if (position == channelRow) {
                         cell.setTextAndValueAndIcon(LocaleController.getString(R.string.CgLinkChannel), CHANNEL_HANDLE, R.drawable.msg_channel, true);
                     } else if (position == chatRow) {

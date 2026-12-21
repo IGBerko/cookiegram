@@ -1,0 +1,148 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayerSeekBar.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayerSeekBar.java
+index d8f370d..88bbff6 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayerSeekBar.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/VideoPlayerSeekBar.java
+@@ -15,6 +15,8 @@ import android.graphics.Path;
+ import android.graphics.RectF;
+ import android.os.Build;
+ import android.os.SystemClock;
++
++import org.telegram.utils.settings.SharedSettings;
+ import android.text.Layout;
+ import android.text.SpannableString;
+ import android.text.SpannableStringBuilder;
+@@ -369,6 +371,14 @@ public class VideoPlayerSeekBar {
+             loopBack = 0;
+         }
+ 
++        // Material 3: the inactive track starts after a gap behind the handle
++        final boolean md3Active = md3 && transitionProgress == 0f && loopBack == 0f;
++        final float md3SavedLeft = rect.left;
++        if (md3Active) {
++            final float md3HandleX = horizontalPadding + thumbWidth / 2f + (pressed ? draggingThumbX : currentThumbX);
++            rect.left = Math.min(horizontalPadding + width - thumbWidth / 2f, md3HandleX + AndroidUtilities.dp(8));
++        }
++
+         // background
+         rect.right = horizontalPadding + AndroidUtilities.lerp(width - thumbWidth / 2f, parentView.getWidth() - horizontalPadding * 2f, transitionProgress);
+         setPaintColor(selected ? backgroundSelectedColor : backgroundColor, 1f - transitionProgress);
+@@ -404,6 +414,8 @@ public class VideoPlayerSeekBar {
+             }
+         }
+ 
++        rect.left = md3SavedLeft;
++
+         int newRad = AndroidUtilities.dp(pressed ? 8 : 6);
+         if (currentRadius != newRad) {
+             long newUpdateTime = SystemClock.elapsedRealtime();
+@@ -450,6 +462,11 @@ public class VideoPlayerSeekBar {
+ 
+         // progress
+         rect.right = horizontalPadding + AndroidUtilities.lerp(thumbWidth / 2f + (pressed ? draggingThumbX : currentThumbX), (parentView.getWidth() - horizontalPadding * 2f) * getProgress(), transitionProgress);
++        if (md3Active) {
++            drawMd3Progress(canvas);
++            drawTimestampLabel(canvas);
++            return;
++        }
+         if (transitionProgress > 0f && rect.width() > 0) {
+             // progress stroke
+             strokePaint.setAlpha((int) (transitionProgress * 255 * 0.2f));
+@@ -465,6 +482,62 @@ public class VideoPlayerSeekBar {
+         drawTimestampLabel(canvas);
+     }
+ 
++    // ---- Material 3 look: wavy active part and a vertical handle instead of the round thumb
++    private final boolean md3 = SharedSettings.md3(SharedSettings.md3Slider);
++    private final Path md3WavePath = new Path();
++    private final Paint md3WavePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
++    private float md3Phase;
++    private long md3LastTime;
++
++    private void drawMd3Progress(Canvas canvas) {
++        final float handleX = rect.right;
++        final float centerY = rect.centerY();
++        final float stroke = Math.max(AndroidUtilities.dp(3), rect.height());
++        final float handleWidth = AndroidUtilities.dp(pressed ? 2 : 4);
++        final float handleHeight = AndroidUtilities.dp(26);
++        final float activeEnd = Math.max(rect.left, handleX - handleWidth / 2f - AndroidUtilities.dp(8));
++        final float amplitude = pressed ? 0f : AndroidUtilities.dp(3);
++        final float wavelength = AndroidUtilities.dp(26);
++        final float step = AndroidUtilities.dp(2);
++        final float twoPi = (float) (Math.PI * 2);
++
++        md3WavePaint.setStyle(Paint.Style.STROKE);
++        md3WavePaint.setStrokeCap(Paint.Cap.ROUND);
++        md3WavePaint.setStrokeWidth(stroke);
++        md3WavePaint.setColor(progressColor);
++        md3WavePath.rewind();
++        for (float x = rect.left; ; x += step) {
++            final float px = Math.min(x, activeEnd);
++            final float envelope = Math.min(1f, (px - rect.left) / wavelength);
++            final float py = centerY + (float) Math.sin((px - rect.left) / wavelength * twoPi - md3Phase) * amplitude * envelope;
++            if (px == rect.left) {
++                md3WavePath.moveTo(px, py);
++            } else {
++                md3WavePath.lineTo(px, py);
++            }
++            if (px >= activeEnd) {
++                break;
++            }
++        }
++        canvas.drawPath(md3WavePath, md3WavePaint);
++
++        setPaintColor(circleColor, 1f);
++        AndroidUtilities.rectTmp.set(handleX - handleWidth / 2f, centerY - handleHeight / 2f, handleX + handleWidth / 2f, centerY + handleHeight / 2f);
++        canvas.drawRoundRect(AndroidUtilities.rectTmp, handleWidth / 2f, handleWidth / 2f, paint);
++
++        final long now = SystemClock.elapsedRealtime();
++        if (md3LastTime != 0) {
++            md3Phase += (now - md3LastTime) / 1000f * 5.2f;
++            if (md3Phase > Math.PI * 2000) {
++                md3Phase = 0;
++            }
++        }
++        md3LastTime = now;
++        if (!pressed && parentView != null) {
++            parentView.postInvalidateOnAnimation();
++        }
++    }
++
+     private float timestampsAppearing = 0;
+     private long lastTimestampsAppearingUpdate;
+     private final float TIMESTAMP_GAP = 1f;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ProxyListActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ProxyListActivity.java
+index df212b5..06c7413 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ProxyListActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ProxyListActivity.java
+@@ -381,8 +381,8 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
+         }
+         actionBar.setAllowOverlayTitle(false);
+         ActionBarMenu menu = actionBar.createMenu();
+-        ActionBarMenuItem refreshItem = menu.addItem(MENU_REFRESH, R.drawable.msg_retry);
+-        refreshItem.setContentDescription("Обновить");
++        ActionBarMenuItem refreshItem = menu.addItem(MENU_REFRESH, LocaleController.getString(R.string.CgRefresh));
++        refreshItem.setContentDescription(LocaleController.getString(R.string.CgRefresh));
+         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+             @Override
+             public void onItemClick(int id) {
+diff --git a/TMessagesProj/src/main/res/values-ru/strings.xml b/TMessagesProj/src/main/res/values-ru/strings.xml
+index 3cdabeb..af69eba 100644
+--- a/TMessagesProj/src/main/res/values-ru/strings.xml
++++ b/TMessagesProj/src/main/res/values-ru/strings.xml
+@@ -305,4 +305,5 @@
+     <string name="CgBrowser">Браузер</string>
+     <string name="CgDns">Comss DNS (DNS-over-HTTPS)</string>
+     <string name="CgDnsInfo">Адреса сайтов во встроенном браузере и мини-приложениях определяются через зашифрованный DNS-сервер Comss: https://dns.comss.one/dns-query. Если сервер не отвечает, используется обычный DNS.</string>
++    <string name="CgRefresh">Обновить</string>
+ </resources>
+\ No newline at end of file
+diff --git a/TMessagesProj/src/main/res/values/strings.xml b/TMessagesProj/src/main/res/values/strings.xml
+index 6a6db77..3e04803 100644
+--- a/TMessagesProj/src/main/res/values/strings.xml
++++ b/TMessagesProj/src/main/res/values/strings.xml
+@@ -11671,4 +11671,5 @@
+     <string name="CgBrowser">Browser</string>
+     <string name="CgDns">Comss DNS (DNS-over-HTTPS)</string>
+     <string name="CgDnsInfo">Site addresses in the built-in browser and mini apps are resolved through the encrypted Comss DNS server https://dns.comss.one/dns-query. If the server does not answer, the usual DNS is used.</string>
++    <string name="CgRefresh">Refresh</string>
+ </resources>

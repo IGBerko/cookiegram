@@ -1,0 +1,915 @@
+From 00e397d04f2a911b7c0353fee8a692d6a1ed7106 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 15:40:09 +0300
+Subject: [PATCH] Add auto-update (CookiegramUpdater): check upd.json, download
+ APK, verify SHA-256, install
+
+- CookiegramUpdater: silent check every 6h (ETag), manual check, https-only download
+  with redirect handling, mandatory sha256, install via FileProvider / system installer
+- Settings: 'Updates' section in Cookiegram settings (auto-check toggle, status/action row)
+- Dialog on new version (Download / Later / Skip this version)
+- upd.json: new schema (version, versionCode, link, sha256, size, changelog, mandatory)
+- strings (en + ru), NotificationCenter.cookiegramUpdateStateChanged, LaunchActivity.onResume hook
+---
+ .../messenger/CookiegramSettingsActivity.java | 118 +++-
+ .../telegram/messenger/CookiegramUpdater.java | 571 ++++++++++++++++++
+ .../messenger/NotificationCenter.java         |   1 +
+ .../java/org/telegram/ui/LaunchActivity.java  |   2 +
+ .../main/res/values-ru/strings_cookiegram.xml |  18 +
+ .../main/res/values/strings_cookiegram.xml    |  17 +-
+ upd.json                                      |   8 +-
+ 7 files changed, 724 insertions(+), 11 deletions(-)
+ create mode 100644 TMessagesProj/src/main/java/org/telegram/messenger/CookiegramUpdater.java
+ create mode 100644 TMessagesProj/src/main/res/values-ru/strings_cookiegram.xml
+
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java
+index 1a83eb66..d15d9f58 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java
+@@ -14,6 +14,10 @@ import androidx.recyclerview.widget.LinearLayoutManager;
+ import androidx.recyclerview.widget.RecyclerView;
+ 
+ import org.telegram.messenger.AndroidUtilities;
++import org.telegram.messenger.CookiegramUpdater;
++import org.telegram.messenger.LocaleController;
++import org.telegram.messenger.NotificationCenter;
++import org.telegram.messenger.R;
+ import org.telegram.utils.settings.SharedSettings;
+ import org.telegram.ui.ActionBar.ActionBar;
+ import org.telegram.ui.ActionBar.BackDrawable;
+@@ -22,14 +26,15 @@ import org.telegram.ui.ActionBar.Theme;
+ import org.telegram.ui.Cells.HeaderCell;
+ import org.telegram.ui.Cells.TextCheckCell;
+ import org.telegram.ui.Cells.TextInfoPrivacyCell;
++import org.telegram.ui.Cells.TextSettingsCell;
+ import org.telegram.ui.Components.LayoutHelper;
+ import org.telegram.ui.Components.RecyclerListView;
+ 
+ import java.util.Locale;
+ 
+-public class CookiegramSettingsActivity extends BaseFragment {
++public class CookiegramSettingsActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
+ 
+-    private static final int VIEW_HEADER = 0, VIEW_CHECK = 1, VIEW_INFO = 2;
++    private static final int VIEW_HEADER = 0, VIEW_CHECK = 1, VIEW_INFO = 2, VIEW_SETTINGS = 3;
+ 
+     private RecyclerListView listView;
+     private LinearLayoutManager layoutManager;
+@@ -38,6 +43,10 @@ public class CookiegramSettingsActivity extends BaseFragment {
+     private int designHeaderRow;
+     private int toggleDesignRow;
+     private int designInfoRow;
++    private int updatesHeaderRow;
++    private int updatesAutoRow;
++    private int updatesCheckRow;
++    private int updatesInfoRow;
+ 
+     private final String highlightKey;
+ 
+@@ -55,9 +64,27 @@ public class CookiegramSettingsActivity extends BaseFragment {
+         designHeaderRow = rowCount++;
+         toggleDesignRow = rowCount++;
+         designInfoRow = rowCount++;
++        updatesHeaderRow = rowCount++;
++        updatesAutoRow = rowCount++;
++        updatesCheckRow = rowCount++;
++        updatesInfoRow = rowCount++;
++        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.cookiegramUpdateStateChanged);
+         return super.onFragmentCreate();
+     }
+ 
++    @Override
++    public void onFragmentDestroy() {
++        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.cookiegramUpdateStateChanged);
++        super.onFragmentDestroy();
++    }
++
++    @Override
++    public void didReceivedNotification(int id, int account, Object... args) {
++        if (id == NotificationCenter.cookiegramUpdateStateChanged && listView != null && listView.getAdapter() != null) {
++            listView.getAdapter().notifyItemChanged(updatesCheckRow);
++        }
++    }
++
+     // Новая настройка: добавь строку выше и case здесь.
+     private int rowForKey(String key) {
+         if (key == null) {
+@@ -68,6 +95,12 @@ public class CookiegramSettingsActivity extends BaseFragment {
+                 return designHeaderRow;
+             case "design/toggledesign":
+                 return toggleDesignRow;
++            case "updates":
++                return updatesHeaderRow;
++            case "updates/auto":
++                return updatesAutoRow;
++            case "updates/check":
++                return updatesCheckRow;
+         }
+         return -1;
+     }
+@@ -101,6 +134,24 @@ public class CookiegramSettingsActivity extends BaseFragment {
+             if (position == toggleDesignRow) {
+                 boolean value = SharedSettings.oldDesign.toggle();
+                 ((TextCheckCell) view).setChecked(value);
++            } else if (position == updatesAutoRow) {
++                boolean value = !CookiegramUpdater.isAutoCheckEnabled();
++                CookiegramUpdater.setAutoCheckEnabled(value);
++                ((TextCheckCell) view).setChecked(value);
++            } else if (position == updatesCheckRow) {
++                switch (CookiegramUpdater.getState()) {
++                    case CookiegramUpdater.STATE_AVAILABLE:
++                        CookiegramUpdater.download();
++                        break;
++                    case CookiegramUpdater.STATE_READY:
++                        CookiegramUpdater.install(context);
++                        break;
++                    case CookiegramUpdater.STATE_DOWNLOADING:
++                    case CookiegramUpdater.STATE_CHECKING:
++                        break;
++                    default:
++                        CookiegramUpdater.check(true);
++                }
+             }
+         });
+ 
+@@ -140,6 +191,36 @@ public class CookiegramSettingsActivity extends BaseFragment {
+         animator.start();
+     }
+ 
++    private void bindUpdateRow(TextSettingsCell cell) {
++        CookiegramUpdater.Update u = CookiegramUpdater.getUpdate();
++        String version = u != null ? u.versionName : "";
++        switch (CookiegramUpdater.getState()) {
++            case CookiegramUpdater.STATE_CHECKING:
++                cell.setTextAndValue(LocaleController.getString(R.string.CookiegramUpdatesCheck),
++                        LocaleController.getString(R.string.CookiegramUpdatesChecking), false);
++                break;
++            case CookiegramUpdater.STATE_AVAILABLE:
++                cell.setTextAndValue(LocaleController.getString(R.string.CookiegramUpdateDownload), version, false);
++                break;
++            case CookiegramUpdater.STATE_DOWNLOADING:
++                int p = CookiegramUpdater.getProgress();
++                cell.setTextAndValue(LocaleController.getString(R.string.CookiegramUpdatesDownloading),
++                        p >= 0 ? p + "%" : "…", false);
++                break;
++            case CookiegramUpdater.STATE_READY:
++                cell.setTextAndValue(LocaleController.getString(R.string.CookiegramUpdateInstall), version, false);
++                break;
++            case CookiegramUpdater.STATE_ERROR:
++                String err = CookiegramUpdater.getError();
++                cell.setTextAndValue(LocaleController.getString(R.string.CookiegramUpdatesCheck),
++                        LocaleController.getString(R.string.CookiegramUpdatesError) + (err != null ? ": " + err : ""), false);
++                break;
++            default:
++                cell.setTextAndValue(LocaleController.getString(R.string.CookiegramUpdatesCheck),
++                        LocaleController.getString(R.string.CookiegramUpdatesUpToDate), false);
++        }
++    }
++
+     private class ListAdapter extends RecyclerListView.SelectionAdapter {
+         private final Context context;
+ 
+@@ -154,7 +235,8 @@ public class CookiegramSettingsActivity extends BaseFragment {
+ 
+         @Override
+         public boolean isEnabled(RecyclerView.ViewHolder holder) {
+-            return holder.getAdapterPosition() == toggleDesignRow;
++            int p = holder.getAdapterPosition();
++            return p == toggleDesignRow || p == updatesAutoRow || p == updatesCheckRow;
+         }
+ 
+         @Override
+@@ -169,6 +251,10 @@ public class CookiegramSettingsActivity extends BaseFragment {
+                     view = new TextCheckCell(context);
+                     view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                     break;
++                case VIEW_SETTINGS:
++                    view = new TextSettingsCell(context);
++                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
++                    break;
+                 default:
+                     view = new TextInfoPrivacyCell(context);
+                     break;
+@@ -181,23 +267,39 @@ public class CookiegramSettingsActivity extends BaseFragment {
+         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+             switch (holder.getItemViewType()) {
+                 case VIEW_HEADER:
+-                    ((HeaderCell) holder.itemView).setText("Дизайн");
++                    ((HeaderCell) holder.itemView).setText(position == updatesHeaderRow
++                            ? LocaleController.getString(R.string.CookiegramUpdatesHeader) : "Дизайн");
+                     break;
+                 case VIEW_CHECK:
+-                    ((TextCheckCell) holder.itemView).setTextAndCheck("Старый дизайн", SharedSettings.oldDesign.get(), false);
++                    if (position == updatesAutoRow) {
++                        ((TextCheckCell) holder.itemView).setTextAndCheck(LocaleController.getString(R.string.CookiegramUpdatesAuto),
++                                CookiegramUpdater.isAutoCheckEnabled(), true);
++                    } else {
++                        ((TextCheckCell) holder.itemView).setTextAndCheck("Старый дизайн", SharedSettings.oldDesign.get(), false);
++                    }
++                    break;
++                case VIEW_SETTINGS:
++                    bindUpdateRow((TextSettingsCell) holder.itemView);
+                     break;
+                 default:
+-                    ((TextInfoPrivacyCell) holder.itemView).setText("Без нижней панели, с боковым меню.");
++                    if (position == updatesInfoRow) {
++                        ((TextInfoPrivacyCell) holder.itemView).setText(LocaleController.formatString(
++                                R.string.CookiegramUpdatesInfo, CookiegramUpdater.currentVersionName()));
++                    } else {
++                        ((TextInfoPrivacyCell) holder.itemView).setText("Без нижней панели, с боковым меню.");
++                    }
+                     break;
+             }
+         }
+ 
+         @Override
+         public int getItemViewType(int position) {
+-            if (position == designHeaderRow) {
++            if (position == designHeaderRow || position == updatesHeaderRow) {
+                 return VIEW_HEADER;
+-            } else if (position == toggleDesignRow) {
++            } else if (position == toggleDesignRow || position == updatesAutoRow) {
+                 return VIEW_CHECK;
++            } else if (position == updatesCheckRow) {
++                return VIEW_SETTINGS;
+             }
+             return VIEW_INFO;
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramUpdater.java b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramUpdater.java
+new file mode 100644
+index 00000000..11b419f7
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramUpdater.java
+@@ -0,0 +1,571 @@
++package org.telegram.messenger;
++
++import android.app.Activity;
++import android.content.Context;
++import android.content.Intent;
++import android.content.SharedPreferences;
++import android.content.pm.PackageInfo;
++import android.net.Uri;
++import android.os.Build;
++import android.provider.Settings;
++import android.text.TextUtils;
++
++import androidx.core.content.FileProvider;
++
++import org.json.JSONObject;
++import org.telegram.ui.ActionBar.AlertDialog;
++
++import java.io.ByteArrayOutputStream;
++import java.io.File;
++import java.io.FileOutputStream;
++import java.io.InputStream;
++import java.net.HttpURLConnection;
++import java.net.URL;
++import java.security.MessageDigest;
++import java.util.Locale;
++
++/**
++ * Автообновление Cookiegram.
++ *
++ * Источник: upd.json в репозитории (формат см. {@link Update#parse}). Проверка раз в
++ * {@link #CHECK_INTERVAL_MS} (с ETag), скачивание APK во внутреннюю папку приложения,
++ * проверка SHA-256 и установка через системный установщик. Подпись нового APK проверяет
++ * сам Android: обновление встанет только если оно подписано тем же ключом.
++ */
++public class CookiegramUpdater {
++
++    public static final String UPDATE_URL =
++            "https://raw.githubusercontent.com/IGBerko/cookiegram/master/upd.json";
++
++    public static final int STATE_IDLE = 0;
++    public static final int STATE_CHECKING = 1;
++    public static final int STATE_AVAILABLE = 2;
++    public static final int STATE_DOWNLOADING = 3;
++    public static final int STATE_READY = 4;
++    public static final int STATE_ERROR = 5;
++
++    private static final String PREFS = "cookiegram_updater";
++    private static final String KEY_AUTO = "auto_check";
++    private static final String KEY_ETAG = "etag";
++    private static final String KEY_JSON = "json";
++    private static final String KEY_LAST_CHECK = "last_check";
++    private static final String KEY_SKIPPED = "skipped_code";
++    private static final String KEY_PROMPTED = "prompted_code";
++
++    private static final long CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L;
++    private static final int MAX_JSON_BYTES = 64 * 1024;
++    private static final int MAX_REDIRECTS = 5;
++    private static final long MAX_APK_BYTES = 512L * 1024 * 1024;
++    private static final String APK_NAME = "cookiegram-update.apk";
++
++    public static class Update {
++        public String versionName = "";
++        public int versionCode;
++        public String link = "";
++        public String changelog = "";
++        public String sha256 = "";
++        public long size;
++        public boolean mandatory;
++
++        /**
++         * {
++         *   "version": "13.4.7",          // обязательно
++         *   "versionCode": 7425,          // необязательно, но желательно
++         *   "link": "https://github.com/IGBerko/cookiegram/releases/download/v13.4.7/cookiegram.apk",
++         *   "sha256": "<64 hex>",         // обязательно для установки
++         *   "size": 61234567,             // необязательно, для прогресса
++         *   "changelog": "что нового",
++         *   "mandatory": false
++         * }
++         * Пустой link = обновления нет (так выглядит заготовка в репозитории).
++         */
++        static Update parse(String json) throws Exception {
++            JSONObject o = new JSONObject(json);
++            Update u = new Update();
++            u.versionName = o.optString("version", "").trim();
++            u.versionCode = o.optInt("versionCode", 0);
++            u.link = o.optString("link", "").trim();
++            u.changelog = o.optString("changelog", "").trim();
++            u.sha256 = o.optString("sha256", "").trim().toLowerCase(Locale.ROOT);
++            u.size = o.optLong("size", 0);
++            u.mandatory = o.optBoolean("mandatory", false);
++            return u;
++        }
++
++        boolean isUsable() {
++            return !TextUtils.isEmpty(versionName) && isHttps(link);
++        }
++    }
++
++    private static volatile int state = STATE_IDLE;
++    private static volatile Update update;
++    private static volatile int progress;       // 0..100, -1 если размер неизвестен
++    private static volatile String error;
++    private static volatile boolean busy;
++    private static long lastProgressPost;
++
++    // ---------- публичное API ----------
++
++    public static int getState() {
++        return state;
++    }
++
++    public static Update getUpdate() {
++        return update;
++    }
++
++    public static int getProgress() {
++        return progress;
++    }
++
++    public static String getError() {
++        return error;
++    }
++
++    public static boolean isAutoCheckEnabled() {
++        return prefs().getBoolean(KEY_AUTO, true);
++    }
++
++    public static void setAutoCheckEnabled(boolean value) {
++        prefs().edit().putBoolean(KEY_AUTO, value).apply();
++    }
++
++    public static String currentVersionName() {
++        return BuildVars.BUILD_VERSION_STRING;
++    }
++
++    /** Вызывать из LaunchActivity.onResume: тихая проверка раз в 6 часов и один диалог на версию. */
++    public static void onResume(Activity activity) {
++        if (activity == null || !isAutoCheckEnabled()) {
++            return;
++        }
++        if (update == null) {
++            loadCached();
++        }
++        long last = prefs().getLong(KEY_LAST_CHECK, 0);
++        if (System.currentTimeMillis() - last >= CHECK_INTERVAL_MS) {
++            check(false);
++        }
++        maybePrompt(activity);
++    }
++
++    /** Ручная проверка (кнопка в настройках) или тихая (manual = false). */
++    public static void check(boolean manual) {
++        if (busy || state == STATE_DOWNLOADING) {
++            return;
++        }
++        busy = true;
++        if (manual) {
++            setState(STATE_CHECKING, null);
++        }
++        Utilities.globalQueue.postRunnable(() -> {
++            try {
++                doCheck(manual);
++            } finally {
++                busy = false;
++            }
++        });
++    }
++
++    public static void download() {
++        final Update u = update;
++        if (u == null || busy || state == STATE_DOWNLOADING) {
++            return;
++        }
++        if (!isHttps(u.link)) {
++            setState(STATE_ERROR, "bad link");
++            return;
++        }
++        if (!isSha256(u.sha256)) {
++            setState(STATE_ERROR, "no sha256");
++            return;
++        }
++        busy = true;
++        progress = 0;
++        setState(STATE_DOWNLOADING, null);
++        Utilities.globalQueue.postRunnable(() -> {
++            try {
++                doDownload(u);
++            } finally {
++                busy = false;
++            }
++        });
++    }
++
++    /**
++     * Запускает системный установщик. Если у приложения ещё нет права ставить APK,
++     * открывает экран разрешения; после выдачи права нужно нажать «Установить» ещё раз.
++     */
++    public static void install(Context context) {
++        if (state != STATE_READY || update == null) {
++            return;
++        }
++        File apk = apkFile();
++        if (!apk.exists()) {
++            setState(STATE_AVAILABLE, null);
++            return;
++        }
++        try {
++            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.getPackageManager().canRequestPackageInstalls()) {
++                Intent settings = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
++                        Uri.parse("package:" + context.getPackageName()));
++                settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
++                context.startActivity(settings);
++                return;
++            }
++            Uri uri = FileProvider.getUriForFile(context, ApplicationLoader.getApplicationId() + ".provider", apk);
++            Intent intent = new Intent(Intent.ACTION_VIEW);
++            intent.setDataAndType(uri, "application/vnd.android.package-archive");
++            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
++            context.startActivity(intent);
++        } catch (Throwable e) {
++            FileLog.e(e);
++            setState(STATE_ERROR, String.valueOf(e.getMessage()));
++        }
++    }
++
++    public static void skipCurrentVersion() {
++        Update u = update;
++        if (u != null) {
++            prefs().edit().putInt(KEY_SKIPPED, codeOf(u)).apply();
++        }
++    }
++
++    // ---------- диалог ----------
++
++    private static void maybePrompt(Activity activity) {
++        final Update u = update;
++        if (u == null || (state != STATE_AVAILABLE && state != STATE_READY)) {
++            return;
++        }
++        final int code = codeOf(u);
++        SharedPreferences p = prefs();
++        if (!u.mandatory && (p.getInt(KEY_SKIPPED, 0) == code || p.getInt(KEY_PROMPTED, 0) == code)) {
++            return;
++        }
++        p.edit().putInt(KEY_PROMPTED, code).apply();
++        showDialog(activity, u);
++    }
++
++    public static void showDialog(Activity activity, Update u) {
++        if (activity == null || activity.isFinishing()) {
++            return;
++        }
++        AlertDialog.Builder b = new AlertDialog.Builder(activity);
++        b.setTitle(LocaleController.getString(R.string.CookiegramUpdateTitle));
++        StringBuilder msg = new StringBuilder(LocaleController.formatString(
++                R.string.CookiegramUpdateMessage, u.versionName, currentVersionName()));
++        if (!TextUtils.isEmpty(u.changelog)) {
++            msg.append("\n\n").append(u.changelog);
++        }
++        b.setMessage(msg.toString());
++        final boolean ready = state == STATE_READY;
++        b.setPositiveButton(LocaleController.getString(ready ? R.string.CookiegramUpdateInstall : R.string.CookiegramUpdateDownload), (d, w) -> {
++            if (state == STATE_READY) {
++                install(activity);
++            } else {
++                download();
++            }
++        });
++        if (!u.mandatory) {
++            b.setNegativeButton(LocaleController.getString(R.string.CookiegramUpdateLater), null);
++            b.setNeutralButton(LocaleController.getString(R.string.CookiegramUpdateSkip), (d, w) -> skipCurrentVersion());
++        }
++        AlertDialog dialog = b.create();
++        dialog.setCanceledOnTouchOutside(!u.mandatory);
++        dialog.show();
++    }
++
++    // ---------- проверка ----------
++
++    private static void doCheck(boolean manual) {
++        HttpURLConnection c = null;
++        try {
++            SharedPreferences p = prefs();
++            c = (HttpURLConnection) new URL(UPDATE_URL).openConnection();
++            c.setConnectTimeout(10000);
++            c.setReadTimeout(10000);
++            String etag = p.getString(KEY_ETAG, null);
++            // при ручной проверке всегда тянем свежий файл, ETag нужен только для тихих проверок
++            if (etag != null && !manual) {
++                c.setRequestProperty("If-None-Match", etag);
++            }
++            int code = c.getResponseCode();
++            if (code == 304) {
++                p.edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply();
++                loadCached();
++                finishCheck(manual);
++                return;
++            }
++            if (code != 200) {
++                throw new IllegalStateException("HTTP " + code);
++            }
++            ByteArrayOutputStream out = new ByteArrayOutputStream();
++            try (InputStream in = c.getInputStream()) {
++                byte[] buf = new byte[4096];
++                int n;
++                while ((n = in.read(buf)) != -1) {
++                    out.write(buf, 0, n);
++                    if (out.size() > MAX_JSON_BYTES) {
++                        throw new IllegalStateException("upd.json too large");
++                    }
++                }
++            }
++            String json = out.toString("UTF-8");
++            Update.parse(json); // валидность JSON проверяем до сохранения
++            p.edit()
++                    .putString(KEY_JSON, json)
++                    .putString(KEY_ETAG, c.getHeaderField("ETag"))
++                    .putLong(KEY_LAST_CHECK, System.currentTimeMillis())
++                    .apply();
++            loadCached();
++            finishCheck(manual);
++        } catch (Throwable e) {
++            FileLog.e(e);
++            if (manual) {
++                setState(STATE_ERROR, String.valueOf(e.getMessage()));
++            }
++        } finally {
++            if (c != null) {
++                c.disconnect();
++            }
++        }
++    }
++
++    private static void finishCheck(boolean manual) {
++        Update u = update;
++        if (u != null && isNewer(u)) {
++            File apk = apkFile();
++            boolean downloaded = apk.exists() && prefs().getInt("downloaded_code", 0) == codeOf(u);
++            setState(downloaded ? STATE_READY : STATE_AVAILABLE, null);
++            if (!manual && isAutoCheckEnabled()) {
++                // тихая проверка закончилась уже после onResume: покажем диалог сейчас, если приложение на экране
++                AndroidUtilities.runOnUIThread(() -> {
++                    Activity a = org.telegram.ui.LaunchActivity.instance;
++                    if (a != null && !ApplicationLoader.mainInterfacePaused) {
++                        maybePrompt(a);
++                    }
++                });
++            }
++        } else if (manual || state == STATE_CHECKING) {
++            setState(STATE_IDLE, null);
++        }
++    }
++
++    private static void loadCached() {
++        String json = prefs().getString(KEY_JSON, null);
++        if (json == null) {
++            return;
++        }
++        try {
++            Update u = Update.parse(json);
++            update = u.isUsable() ? u : null;
++            Update cur = update;
++            if (cur == null || !isNewer(cur)) {
++                // уже обновились (или обновление отозвали): старый APK больше не нужен
++                File apk = apkFile();
++                if (apk.exists() && state != STATE_DOWNLOADING) {
++                    apk.delete();
++                }
++            }
++            if (cur != null && isNewer(cur) && (state == STATE_IDLE || state == STATE_CHECKING)) {
++                boolean downloaded = apkFile().exists() && prefs().getInt("downloaded_code", 0) == codeOf(cur);
++                setState(downloaded ? STATE_READY : STATE_AVAILABLE, null);
++            }
++        } catch (Throwable e) {
++            FileLog.e(e);
++        }
++    }
++
++    // ---------- скачивание ----------
++
++    private static void doDownload(Update u) {
++        File target = apkFile();
++        File part = new File(target.getParentFile(), APK_NAME + ".part");
++        HttpURLConnection c = null;
++        try {
++            target.getParentFile().mkdirs();
++            part.delete();
++            target.delete();
++
++            String url = u.link;
++            for (int hop = 0; ; hop++) {
++                if (hop > MAX_REDIRECTS) {
++                    throw new IllegalStateException("too many redirects");
++                }
++                if (!isHttps(url)) {
++                    throw new IllegalStateException("redirect to non-https");
++                }
++                c = (HttpURLConnection) new URL(url).openConnection();
++                c.setInstanceFollowRedirects(false);
++                c.setConnectTimeout(15000);
++                c.setReadTimeout(30000);
++                int code = c.getResponseCode();
++                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
++                    String loc = c.getHeaderField("Location");
++                    c.disconnect();
++                    if (TextUtils.isEmpty(loc)) {
++                        throw new IllegalStateException("redirect without Location");
++                    }
++                    url = new URL(new URL(url), loc).toString();
++                    continue;
++                }
++                if (code != 200) {
++                    throw new IllegalStateException("HTTP " + code);
++                }
++                break;
++            }
++
++            long total = c.getContentLengthLong();
++            if (total <= 0) {
++                total = u.size;
++            }
++            if (total > MAX_APK_BYTES) {
++                throw new IllegalStateException("file too large");
++            }
++            MessageDigest sha = MessageDigest.getInstance("SHA-256");
++            long read = 0;
++            try (InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(part)) {
++                byte[] buf = new byte[64 * 1024];
++                int n;
++                while ((n = in.read(buf)) != -1) {
++                    out.write(buf, 0, n);
++                    sha.update(buf, 0, n);
++                    read += n;
++                    if (read > MAX_APK_BYTES) {
++                        throw new IllegalStateException("file too large");
++                    }
++                    postProgress(total > 0 ? (int) (read * 100 / total) : -1);
++                }
++            }
++            String actual = toHex(sha.digest());
++            if (!actual.equals(u.sha256)) {
++                throw new IllegalStateException("SHA-256 mismatch");
++            }
++            if (!part.renameTo(target)) {
++                throw new IllegalStateException("cannot move file");
++            }
++            prefs().edit().putInt("downloaded_code", codeOf(u)).apply();
++            progress = 100;
++            setState(STATE_READY, null);
++        } catch (Throwable e) {
++            FileLog.e(e);
++            part.delete();
++            target.delete();
++            setState(STATE_ERROR, String.valueOf(e.getMessage()));
++        } finally {
++            if (c != null) {
++                c.disconnect();
++            }
++        }
++    }
++
++    private static void postProgress(int value) {
++        long now = System.currentTimeMillis();
++        if (value != 100 && now - lastProgressPost < 100) {
++            return;
++        }
++        lastProgressPost = now;
++        progress = value;
++        notifyChanged();
++    }
++
++    // ---------- сравнение версий ----------
++
++    static boolean isNewer(Update u) {
++        int installedCode = installedVersionCode();
++        if (u.versionCode > 0 && installedCode > 0 && installedCode < 100000) {
++            return u.versionCode > installedCode;
++        }
++        return compareVersionNames(u.versionName, currentVersionName()) > 0;
++    }
++
++    /** "13.4.10" > "13.4.6", нечисловые хвосты ("13.5-beta") игнорируются. */
++    static int compareVersionNames(String a, String b) {
++        int[] x = numericParts(a);
++        int[] y = numericParts(b);
++        int len = Math.max(x.length, y.length);
++        for (int i = 0; i < len; i++) {
++            int xi = i < x.length ? x[i] : 0;
++            int yi = i < y.length ? y[i] : 0;
++            if (xi != yi) {
++                return xi > yi ? 1 : -1;
++            }
++        }
++        return 0;
++    }
++
++    private static int[] numericParts(String v) {
++        if (v == null) {
++            return new int[0];
++        }
++        String[] parts = v.trim().split("[^0-9]+");
++        int[] result = new int[parts.length];
++        int n = 0;
++        for (String s : parts) {
++            if (s.isEmpty()) {
++                continue;
++            }
++            try {
++                result[n++] = Integer.parseInt(s);
++            } catch (NumberFormatException e) {
++                result[n++] = 0;
++            }
++        }
++        int[] trimmed = new int[n];
++        System.arraycopy(result, 0, trimmed, 0, n);
++        return trimmed;
++    }
++
++    private static int installedVersionCode() {
++        try {
++            Context ctx = ApplicationLoader.applicationContext;
++            PackageInfo info = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
++            return (int) (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? info.getLongVersionCode() : info.versionCode);
++        } catch (Throwable e) {
++            return 0;
++        }
++    }
++
++    private static int codeOf(Update u) {
++        return u.versionCode > 0 ? u.versionCode : u.versionName.hashCode();
++    }
++
++    // ---------- утилиты ----------
++
++    private static void setState(int newState, String err) {
++        state = newState;
++        error = err;
++        notifyChanged();
++    }
++
++    private static void notifyChanged() {
++        AndroidUtilities.runOnUIThread(() -> NotificationCenter.getGlobalInstance()
++                .postNotificationName(NotificationCenter.cookiegramUpdateStateChanged));
++    }
++
++    private static SharedPreferences prefs() {
++        return ApplicationLoader.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
++    }
++
++    /** files/cache/ уже открыт в provider_paths.xml (files-path "cache"). */
++    private static File apkFile() {
++        return new File(new File(ApplicationLoader.applicationContext.getFilesDir(), "cache"), APK_NAME);
++    }
++
++    private static boolean isHttps(String url) {
++        return url != null && url.toLowerCase(Locale.ROOT).startsWith("https://");
++    }
++
++    private static boolean isSha256(String s) {
++        return s != null && s.matches("[0-9a-f]{64}");
++    }
++
++    private static String toHex(byte[] bytes) {
++        StringBuilder sb = new StringBuilder(bytes.length * 2);
++        for (byte b : bytes) {
++            sb.append(String.format(Locale.ROOT, "%02x", b));
++        }
++        return sb.toString();
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/NotificationCenter.java b/TMessagesProj/src/main/java/org/telegram/messenger/NotificationCenter.java
+index 23ca802b..9172f0da 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/NotificationCenter.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/NotificationCenter.java
+@@ -393,6 +393,7 @@ public class NotificationCenter {
+     public static final int communityPendingRequestsUpdate = totalEvents++;
+     public static final int communitySwitchedCollapsed = totalEvents++;
+     public static final int cookiegramBadgesUpdated = totalEvents++;
++    public static final int cookiegramUpdateStateChanged = totalEvents++;
+     public static final int aiChatStyleUpdated = totalEvents++; // [AI-ALWAYS] args: dialogId
+ 
+     public static boolean alreadyLogged;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+index 3588c74b..b3c7080c 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+@@ -263,6 +263,7 @@ import java.util.regex.Pattern;
+ import java.util.zip.ZipEntry;
+ import java.util.zip.ZipInputStream;
+ import org.telegram.messenger.CookiegramLinks;
++import org.telegram.messenger.CookiegramUpdater;
+ import android.graphics.Point;
+ import androidx.recyclerview.widget.LinearLayoutManager;
+ import org.telegram.ui.Components.RecyclerListView;
+@@ -7463,6 +7464,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
+             showUpdateActivity(UserConfig.selectedAccount, SharedConfig.pendingAppUpdate, true);
+         }
+         checkAppUpdate(false, null);
++        CookiegramUpdater.onResume(this);
+ 
+         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+             ApplicationLoader.canDrawOverlays = Settings.canDrawOverlays(this);
+diff --git a/TMessagesProj/src/main/res/values-ru/strings_cookiegram.xml b/TMessagesProj/src/main/res/values-ru/strings_cookiegram.xml
+new file mode 100644
+index 00000000..c46c2497
+--- /dev/null
++++ b/TMessagesProj/src/main/res/values-ru/strings_cookiegram.xml
+@@ -0,0 +1,18 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++
++    <string name="CookiegramUpdatesHeader">Обновления</string>
++    <string name="CookiegramUpdatesAuto">Проверять обновления автоматически</string>
++    <string name="CookiegramUpdatesCheck">Проверить обновления</string>
++    <string name="CookiegramUpdatesChecking">Проверка…</string>
++    <string name="CookiegramUpdatesUpToDate">Установлена последняя версия</string>
++    <string name="CookiegramUpdatesDownloading">Загрузка обновления…</string>
++    <string name="CookiegramUpdatesError">Ошибка</string>
++    <string name="CookiegramUpdatesInfo">Текущая версия: %1$s. Обновления скачиваются со страницы Cookiegram на GitHub и перед установкой проверяются по SHA-256.</string>
++    <string name="CookiegramUpdateTitle">Обновление Cookiegram</string>
++    <string name="CookiegramUpdateMessage">Доступна версия %1$s (у вас %2$s).</string>
++    <string name="CookiegramUpdateDownload">Скачать</string>
++    <string name="CookiegramUpdateInstall">Установить</string>
++    <string name="CookiegramUpdateLater">Позже</string>
++    <string name="CookiegramUpdateSkip">Пропустить версию</string>
++</resources>
+diff --git a/TMessagesProj/src/main/res/values/strings_cookiegram.xml b/TMessagesProj/src/main/res/values/strings_cookiegram.xml
+index 37826fa7..448c2676 100644
+--- a/TMessagesProj/src/main/res/values/strings_cookiegram.xml
++++ b/TMessagesProj/src/main/res/values/strings_cookiegram.xml
+@@ -1,4 +1,19 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+     <string name="CookiegramSettings">Cookiegram settings</string>
+-</resources>
+\ No newline at end of file
++
++    <string name="CookiegramUpdatesHeader">Updates</string>
++    <string name="CookiegramUpdatesAuto">Check for updates automatically</string>
++    <string name="CookiegramUpdatesCheck">Check for updates</string>
++    <string name="CookiegramUpdatesChecking">Checking…</string>
++    <string name="CookiegramUpdatesUpToDate">You have the latest version</string>
++    <string name="CookiegramUpdatesDownloading">Downloading update…</string>
++    <string name="CookiegramUpdatesError">Error</string>
++    <string name="CookiegramUpdatesInfo">Current version: %1$s. Updates are downloaded from the Cookiegram GitHub page and verified with SHA-256 before installation.</string>
++    <string name="CookiegramUpdateTitle">Cookiegram update</string>
++    <string name="CookiegramUpdateMessage">Version %1$s is available (you have %2$s).</string>
++    <string name="CookiegramUpdateDownload">Download</string>
++    <string name="CookiegramUpdateInstall">Install</string>
++    <string name="CookiegramUpdateLater">Later</string>
++    <string name="CookiegramUpdateSkip">Skip this version</string>
++</resources>
+diff --git a/upd.json b/upd.json
+index ebb001e1..c12f1074 100644
+--- a/upd.json
++++ b/upd.json
+@@ -1,5 +1,9 @@
+ {
+-  "version": "12.5",
++  "version": "13.4.6",
++  "versionCode": 7421,
+   "link": "",
+-  "changelog": ""
++  "sha256": "",
++  "size": 0,
++  "changelog": "",
++  "mandatory": false
+ }
+-- 
+2.43.0
+

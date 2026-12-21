@@ -1,0 +1,341 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramDrawerConfig.java b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramDrawerConfig.java
+index 8aa8c27..2620cae 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramDrawerConfig.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramDrawerConfig.java
+@@ -17,9 +17,9 @@ public final class CookiegramDrawerConfig {
+ 
+     public static final int DIVIDER = 0;
+ 
+-    // 16 profile, 2 new group, 3 secret chat, 4 new channel, 6 contacts, 10 calls, 11 saved, 8 settings, 13 features
+-    private static final int[] KNOWN_IDS = {16, 2, 3, 4, 6, 10, 11, 8, 13};
+-    private static final String DEFAULT_CONFIG = "16,d,2,-3,-4,6,10,11,8,d,13";
++    // 16 profile, 21 archived chats, 2 new group, 3 secret chat, 4 new channel, 6 contacts, 10 calls, 11 saved, 8 settings, 13 features
++    private static final int[] KNOWN_IDS = {16, 21, 2, 3, 4, 6, 10, 11, 8, 13};
++    private static final String DEFAULT_CONFIG = "16,21,d,2,-3,-4,6,10,11,8,d,13";
+ 
+     private CookiegramDrawerConfig() {
+     }
+@@ -116,6 +116,7 @@ public final class CookiegramDrawerConfig {
+     public static int titleRes(int id) {
+         switch (id) {
+             case 16: return R.string.MyProfile;
++            case 21: return R.string.ArchivedChats;
+             case 2: return R.string.NewGroup;
+             case 3: return R.string.NewSecretChat;
+             case 4: return R.string.NewChannel;
+@@ -131,6 +132,7 @@ public final class CookiegramDrawerConfig {
+     public static int iconRes(int id) {
+         switch (id) {
+             case 16: return R.drawable.left_status_profile;
++            case 21: return R.drawable.msg_archive;
+             case 2: return R.drawable.msg_groups;
+             case 3: return R.drawable.msg_secret;
+             case 4: return R.drawable.msg_channel;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Adapters/DrawerLayoutAdapter.java b/TMessagesProj/src/main/java/org/telegram/ui/Adapters/DrawerLayoutAdapter.java
+index bf76fd9..bcd1ba2 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Adapters/DrawerLayoutAdapter.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Adapters/DrawerLayoutAdapter.java
+@@ -12,7 +12,15 @@ import android.content.Context;
+ import android.view.View;
+ import android.view.ViewGroup;
+ 
++import android.content.res.ColorStateList;
++import android.graphics.drawable.Drawable;
++import android.graphics.drawable.GradientDrawable;
++import android.graphics.drawable.InsetDrawable;
++import android.graphics.drawable.LayerDrawable;
++import android.graphics.drawable.RippleDrawable;
++
+ import androidx.annotation.Keep;
++import androidx.core.graphics.ColorUtils;
+ import androidx.recyclerview.widget.RecyclerView;
+ 
+ import org.telegram.messenger.AndroidUtilities;
+@@ -20,6 +28,7 @@ import org.telegram.messenger.CookiegramDrawerConfig;
+ import org.telegram.messenger.LocaleController;
+ import org.telegram.messenger.MediaDataController;
+ import org.telegram.messenger.MessagesController;
++import org.telegram.messenger.MessagesStorage;
+ import org.telegram.messenger.R;
+ import org.telegram.messenger.UserConfig;
+ import org.telegram.tgnet.TLRPC;
+@@ -166,11 +175,19 @@ public class DrawerLayoutAdapter extends RecyclerListView.SelectionAdapter {
+                 }
+                 items.get(position).bind(drawerActionCell);
+                 drawerActionCell.setPadding(0, 0, 0, 0);
++                drawerActionCell.setBadge(items.get(position).id == 21 ? MessagesStorage.getInstance(UserConfig.selectedAccount).getArchiveUnreadCount() : 0);
+                 break;
+             }
+             case 4: {
+                 DrawerUserCell drawerUserCell = (DrawerUserCell) holder.itemView;
+-                drawerUserCell.setAccount(accountNumbers.get(position - 2));
++                final int index = position - 2;
++                drawerUserCell.setAccount(accountNumbers.get(index));
++                final boolean hasAddRow = accountNumbers.size() < UserConfig.MAX_ACCOUNT_COUNT;
++                drawerUserCell.setBackground(createAccountCardBackground(index == 0, index == accountNumbers.size() - 1 && !hasAddRow, accountNumbers.get(index) == UserConfig.selectedAccount));
++                break;
++            }
++            case 5: {
++                holder.itemView.setBackground(createAccountCardBackground(accountNumbers.isEmpty(), true, false));
+                 break;
+             }
+         }
+@@ -281,6 +298,49 @@ public class DrawerLayoutAdapter extends RecyclerListView.SelectionAdapter {
+         }
+     }
+ 
++    /** Updates only the archive row (unread counter), without rebuilding the whole menu. */
++    public void updateArchiveBadge() {
++        for (int i = 0; i < items.size(); i++) {
++            Item item = items.get(i);
++            if (item != null && item.id == 21) {
++                int position = i + 2;
++                if (accountsShown) {
++                    position += getAccountRowsCount();
++                }
++                notifyItemChanged(position);
++                return;
++            }
++        }
++    }
++
++    /** Rounded "card" behind the account rows: only the first/last row get the big corners. */
++    private static Drawable createAccountCardBackground(boolean top, boolean bottom, boolean selected) {
++        final float big = AndroidUtilities.dp(18);
++        final float small = AndroidUtilities.dp(4);
++        final float t = top ? big : small;
++        final float b = bottom ? big : small;
++        final float[] radii = {t, t, t, t, b, b, b, b};
++        final int textColor = Theme.getColor(Theme.key_chats_menuItemText);
++
++        GradientDrawable card = new GradientDrawable();
++        card.setColor(ColorUtils.setAlphaComponent(textColor, 18));
++        card.setCornerRadii(radii);
++        Drawable content = card;
++        if (selected) {
++            GradientDrawable pill = new GradientDrawable();
++            pill.setColor(ColorUtils.setAlphaComponent(textColor, 22));
++            pill.setCornerRadius(AndroidUtilities.dp(14));
++            LayerDrawable layers = new LayerDrawable(new Drawable[]{card, pill});
++            layers.setLayerInset(1, AndroidUtilities.dp(6), AndroidUtilities.dp(2), AndroidUtilities.dp(6), AndroidUtilities.dp(2));
++            content = layers;
++        }
++        GradientDrawable mask = new GradientDrawable();
++        mask.setColor(0xffffffff);
++        mask.setCornerRadii(radii);
++        RippleDrawable ripple = new RippleDrawable(ColorStateList.valueOf(Theme.getColor(Theme.key_listSelector)), content, mask);
++        return new InsetDrawable(ripple, AndroidUtilities.dp(8), 0, AndroidUtilities.dp(8), 0);
++    }
++
+     private void addMenuBotItems() {
+         TLRPC.TL_attachMenuBots menuBots = MediaDataController.getInstance(UserConfig.selectedAccount).getAttachMenuBots();
+         if (menuBots != null && menuBots.bots != null) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/DrawerActionCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/DrawerActionCell.java
+index 06db207..bd17ca0 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/DrawerActionCell.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/DrawerActionCell.java
+@@ -12,7 +12,11 @@ import android.content.Context;
+ import android.graphics.Canvas;
+ import android.graphics.PorterDuff;
+ import android.graphics.PorterDuffColorFilter;
++import android.graphics.Paint;
+ import android.graphics.RectF;
++import android.text.TextPaint;
++
++import androidx.core.graphics.ColorUtils;
+ import android.text.SpannableStringBuilder;
+ import android.util.TypedValue;
+ import android.view.Gravity;
+@@ -45,6 +49,9 @@ public class DrawerActionCell extends FrameLayout {
+     private int currentId;
+     private RectF rect = new RectF();
+     private boolean currentError;
++    private int badgeCount;
++    private final Paint badgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
++    private final TextPaint badgeTextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+ 
+     public DrawerActionCell(Context context) {
+         super(context);
+@@ -67,6 +74,9 @@ public class DrawerActionCell extends FrameLayout {
+     @Override
+     protected void onDraw(Canvas canvas) {
+         super.onDraw(canvas);
++        if (badgeCount > 0) {
++            drawBadge(canvas);
++        }
+ 
+         boolean redError = currentError;
+         boolean error = currentError;
+@@ -112,6 +122,31 @@ public class DrawerActionCell extends FrameLayout {
+         }
+     }
+ 
++    public void setBadge(int count) {
++        if (badgeCount != count) {
++            badgeCount = count;
++            invalidate();
++        }
++    }
++
++    private void drawBadge(Canvas canvas) {
++        final String text = badgeCount > 999 ? "999+" : String.valueOf(badgeCount);
++        final int color = Theme.getColor(Theme.key_chats_menuItemText);
++        badgeTextPaint.setTextSize(AndroidUtilities.dp(12));
++        badgeTextPaint.setTypeface(AndroidUtilities.bold());
++        badgeTextPaint.setColor(color);
++        badgePaint.setColor(ColorUtils.setAlphaComponent(color, 40));
++        final float textWidth = badgeTextPaint.measureText(text);
++        final float h = AndroidUtilities.dp(22);
++        final float w = Math.max(h, textWidth + AndroidUtilities.dp(14));
++        final float right = getMeasuredWidth() - AndroidUtilities.dp(20);
++        final float top = (getMeasuredHeight() - h) / 2f;
++        rect.set(right - w, top, right, top + h);
++        canvas.drawRoundRect(rect, h / 2f, h / 2f, badgePaint);
++        final Paint.FontMetrics fm = badgeTextPaint.getFontMetrics();
++        canvas.drawText(text, rect.centerX() - textWidth / 2f, rect.centerY() - (fm.ascent + fm.descent) / 2f, badgeTextPaint);
++    }
++
+     public void setError(boolean error) {
+         currentError = error;
+         invalidate();
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/DrawerProfileCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/DrawerProfileCell.java
+index cf0d1af..8c1972f 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/DrawerProfileCell.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/DrawerProfileCell.java
+@@ -20,9 +20,11 @@ import android.graphics.PorterDuffColorFilter;
+ import android.graphics.Rect;
+ import android.graphics.drawable.BitmapDrawable;
+ import android.graphics.drawable.ColorDrawable;
++import android.content.res.ColorStateList;
+ import android.graphics.drawable.Drawable;
+ import android.graphics.drawable.GradientDrawable;
+ import android.graphics.drawable.RippleDrawable;
++import android.text.TextUtils;
+ import android.os.Build;
+ import android.util.TypedValue;
+ import android.view.Gravity;
+@@ -49,6 +51,8 @@ import org.telegram.messenger.NotificationCenter;
+ import org.telegram.messenger.R;
+ import org.telegram.messenger.UserConfig;
+ import org.telegram.messenger.UserObject;
++import org.telegram.ui.LaunchActivity;
++import org.telegram.ui.ProxyListActivity;
+ import org.telegram.messenger.Utilities;
+ import org.telegram.tgnet.TLRPC;
+ import org.telegram.ui.ActionBar.DrawerLayoutContainer;
+@@ -79,6 +83,7 @@ public class DrawerProfileCell extends FrameLayout implements NotificationCenter
+     private TextView phoneTextView;
+     private ImageView shadowView;
+     private ImageView arrowView;
++    private ImageView shieldView;
+     private RLottieImageView darkThemeView;
+     private static RLottieDrawable sunDrawable;
+     private boolean updateRightDrawable = true;
+@@ -114,8 +119,8 @@ public class DrawerProfileCell extends FrameLayout implements NotificationCenter
+         addView(shadowView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 70, Gravity.LEFT | Gravity.BOTTOM));
+ 
+         avatarImageView = new BackupImageView(context);
+-        avatarImageView.getImageReceiver().setRoundRadius(AndroidUtilities.dp(32));
+-        addView(avatarImageView, LayoutHelper.createFrame(64, 64, Gravity.LEFT | Gravity.BOTTOM, 16, 0, 0, 67));
++        avatarImageView.getImageReceiver().setRoundRadius(AndroidUtilities.dp(36));
++        addView(avatarImageView, LayoutHelper.createFrame(72, 72, Gravity.LEFT | Gravity.BOTTOM, 16, 0, 0, 67));
+ 
+         nameTextView = new SimpleTextView(context) {
+             @Override
+@@ -277,7 +282,23 @@ public class DrawerProfileCell extends FrameLayout implements NotificationCenter
+             }
+             return false;
+         });
+-        addView(darkThemeView, LayoutHelper.createFrame(48, 48, Gravity.RIGHT | Gravity.BOTTOM, 0, 0, 6, 90));
++        addView(darkThemeView, LayoutHelper.createFrame(40, 40, Gravity.RIGHT | Gravity.BOTTOM, 0, 0, 12, 98));
++
++        // round "proxy" button to the left of the day/night one
++        shieldView = new ImageView(context);
++        shieldView.setScaleType(ImageView.ScaleType.CENTER);
++        shieldView.setImageResource(R.drawable.outline_shield_plain_24);
++        shieldView.setContentDescription(LocaleController.getString(R.string.ProxySettings));
++        shieldView.setOnClickListener(v -> {
++            if (LaunchActivity.instance != null) {
++                LaunchActivity.instance.presentFragment(new ProxyListActivity());
++                if (drawerLayoutContainer != null) {
++                    drawerLayoutContainer.closeDrawer(false);
++                }
++            }
++        });
++        addView(shieldView, LayoutHelper.createFrame(40, 40, Gravity.RIGHT | Gravity.BOTTOM, 0, 0, 60, 98));
++        applyRoundButtons();
+ 
+         if (Theme.getEventType() == 0) {
+             snowflakesEffect = new SnowflakesEffect(0);
+@@ -720,7 +741,8 @@ public class DrawerProfileCell extends FrameLayout implements NotificationCenter
+         }
+         animatedStatus.setColor(Theme.getColor(Theme.isCurrentThemeDark() ? Theme.key_chats_verifiedBackground : Theme.key_chats_menuPhoneCats));
+         status.setColor(Theme.getColor(Theme.isCurrentThemeDark() ? Theme.key_chats_verifiedBackground : Theme.key_chats_menuPhoneCats));
+-        phoneTextView.setText(PhoneFormat.getInstance().format("+" + user.phone));
++        final String username = UserObject.getPublicUsername(user);
++        phoneTextView.setText(!TextUtils.isEmpty(username) ? "@" + username : PhoneFormat.getInstance().format("+" + user.phone));
+         AvatarDrawable avatarDrawable = new AvatarDrawable(user);
+         avatarDrawable.setColor(Theme.getColor(Theme.key_avatar_backgroundInProfileBlue));
+         avatarImageView.setForUserOrChat(user, avatarDrawable);
+@@ -738,7 +760,27 @@ public class DrawerProfileCell extends FrameLayout implements NotificationCenter
+         return backgroundKey;
+     }
+ 
++    private Drawable createRoundButtonBackground() {
++        GradientDrawable circle = new GradientDrawable();
++        circle.setShape(GradientDrawable.OVAL);
++        circle.setColor((Theme.getColor(Theme.key_chats_menuName) & 0x00ffffff) | 0x1c000000);
++        GradientDrawable mask = new GradientDrawable();
++        mask.setShape(GradientDrawable.OVAL);
++        mask.setColor(0xffffffff);
++        return new RippleDrawable(ColorStateList.valueOf(Theme.getColor(Theme.key_listSelector)), circle, mask);
++    }
++
++    private void applyRoundButtons() {
++        if (shieldView == null || darkThemeView == null) {
++            return;
++        }
++        shieldView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_chats_menuName), PorterDuff.Mode.SRC_IN));
++        shieldView.setBackground(createRoundButtonBackground());
++        darkThemeView.setBackground(createRoundButtonBackground());
++    }
++
+     public void updateColors() {
++        applyRoundButtons();
+         if (snowflakesEffect != null) {
+             snowflakesEffect.updateColors();
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+index b4fa5ae..187abae 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+@@ -520,6 +520,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
+             } else if (id == 16) {
+                 openMyProfileFromMenu();
+                 return;
++            } else if (id == 21) {
++                Bundle args = new Bundle();
++                args.putInt("folderId", 1);
++                presentFragment(new DialogsActivity(args));
+             }
+             drawerLayoutContainer.closeDrawer(false);
+         }
+@@ -1457,6 +1461,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
+             .add(NotificationCenter.openBoostForUsersDialog)
+             .add(NotificationCenter.appDidLogout)
+             .add(NotificationCenter.mainUserInfoChanged)
++            .add(NotificationCenter.dialogsUnreadCounterChanged)
+             .add(NotificationCenter.attachMenuBotsDidLoad)
+             .add(NotificationCenter.didUpdateConnectionState)
+             .add(NotificationCenter.needShowAlert)
+@@ -7483,6 +7488,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
+             }
+         } else if (id == NotificationCenter.mainUserInfoChanged) {
+ 
++        } else if (id == NotificationCenter.dialogsUnreadCounterChanged) {
++            if (drawerLayoutAdapter != null) {
++                drawerLayoutAdapter.updateArchiveBadge();
++            }
+         } else if (id == NotificationCenter.attachMenuBotsDidLoad) {
+ 
+         } else if (id == NotificationCenter.needShowAlert) {

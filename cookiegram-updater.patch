@@ -1,0 +1,677 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java b/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java
+index ea7a7e1..d197db2 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java
+@@ -355,6 +355,7 @@ public class ApplicationLoader extends Application {
+         LauncherIconController.tryFixLauncherIconIfNeeded();
+         ProxyRotationController.init();
+         CookiegramBadges.init();
++        CookiegramUpdater.init();
+ 
+ 
+         //if (BuildConfig.DEBUG_PRIVATE_VERSION) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramUpdater.java b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramUpdater.java
+new file mode 100644
+index 0000000..c81c4f3
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramUpdater.java
+@@ -0,0 +1,350 @@
++package org.telegram.messenger;
++
++import android.app.Activity;
++import android.content.Context;
++import android.content.SharedPreferences;
++
++import org.json.JSONObject;
++import org.telegram.tgnet.ConnectionsManager;
++import org.telegram.tgnet.TLRPC;
++import org.telegram.ui.LaunchActivity;
++
++import java.io.ByteArrayOutputStream;
++import java.io.File;
++import java.io.InputStream;
++import java.net.HttpURLConnection;
++import java.net.URL;
++import java.util.regex.Matcher;
++import java.util.regex.Pattern;
++
++/**
++ * Update checker. Reads upd.json from the repository:
++ * <pre>{ "version": "13.1.2", "link": "https://t.me/cookiegramofficial/123", "changelog": "optional text" }</pre>
++ * If "version" is greater than the installed one and "link" is set, a banner is shown;
++ * the APK is downloaded from the linked Telegram post through the normal Telegram file loader.
++ */
++public class CookiegramUpdater {
++
++    public static final int STATE_IDLE = 0, STATE_RESOLVING = 1, STATE_DOWNLOADING = 2, STATE_READY = 3, STATE_ERROR = 4;
++
++    public static class Update {
++        public final String version;
++        public final String link;
++        public final String text;
++
++        Update(String version, String link, String text) {
++            this.version = version;
++            this.link = link;
++            this.text = text;
++        }
++    }
++
++    private static final String SOURCE_URL = "https://raw.githubusercontent.com/IGBerko/cookiegram/master/upd.json";
++    private static final String PREFS = "cookiegram_update";
++    private static final int MAX_BYTES = 64 * 1024;
++
++    private static final Pattern PRIVATE_POST = Pattern.compile("(?:https?://)?(?:t|telegram)\\.me/c/(\\d+)/(\\d+)");
++    private static final Pattern PUBLIC_POST = Pattern.compile("(?:https?://)?(?:t|telegram)\\.me/([A-Za-z0-9_]{4,})/(\\d+)");
++
++    private static volatile Update pending;
++    private static volatile int state = STATE_IDLE;
++    private static volatile float progress;
++    private static volatile long lastCheck;
++
++    private static File readyFile;
++    private static TLRPC.Document document;
++    private static String downloadFileName;
++    private static int downloadAccount;
++
++    public static Update getPending() {
++        return pending;
++    }
++
++    public static int getState() {
++        return state;
++    }
++
++    public static float getProgress() {
++        return progress;
++    }
++
++    public static void init() {
++        Utilities.globalQueue.postRunnable(() -> {
++            SharedPreferences prefs = prefs();
++            String cached = prefs.getString("json", null);
++            if (cached != null) {
++                evaluate(cached);
++            }
++            lastCheck = System.currentTimeMillis();
++            refresh(prefs);
++        });
++    }
++
++    public static void refreshIfStale(long minIntervalMs) {
++        long now = System.currentTimeMillis();
++        if (now - lastCheck < minIntervalMs) {
++            return;
++        }
++        lastCheck = now;
++        Utilities.globalQueue.postRunnable(() -> refresh(prefs()));
++    }
++
++    private static SharedPreferences prefs() {
++        return ApplicationLoader.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
++    }
++
++    private static void refresh(SharedPreferences prefs) {
++        HttpURLConnection c = null;
++        try {
++            c = (HttpURLConnection) new URL(SOURCE_URL).openConnection();
++            c.setConnectTimeout(10000);
++            c.setReadTimeout(10000);
++            String etag = prefs.getString("etag", null);
++            if (etag != null) {
++                c.setRequestProperty("If-None-Match", etag);
++            }
++            int code = c.getResponseCode();
++            if (code != 200) {
++                return; // 304: nothing changed, the cached json is already evaluated
++            }
++            ByteArrayOutputStream out = new ByteArrayOutputStream();
++            try (InputStream in = c.getInputStream()) {
++                byte[] buf = new byte[4096];
++                int n;
++                while ((n = in.read(buf)) != -1) {
++                    out.write(buf, 0, n);
++                    if (out.size() > MAX_BYTES) {
++                        return;
++                    }
++                }
++            }
++            String json = out.toString("UTF-8");
++            prefs.edit().putString("json", json).putString("etag", c.getHeaderField("ETag")).apply();
++            evaluate(json);
++        } catch (Throwable e) {
++            FileLog.e(e);
++        } finally {
++            if (c != null) {
++                c.disconnect();
++            }
++        }
++    }
++
++    private static void evaluate(String json) {
++        Update next = null;
++        try {
++            JSONObject o = new JSONObject(json);
++            String version = o.optString("version", "").trim();
++            String link = o.optString("link", "").trim();
++            String text = o.optString("changelog", "").trim();
++            String dismissed = prefs().getString("dismissed", "");
++            if (!version.isEmpty() && !link.isEmpty() && isNewer(version, BuildVars.BUILD_VERSION_STRING) && !version.equals(dismissed)) {
++                next = new Update(version, link, text);
++            }
++        } catch (Throwable e) {
++            FileLog.e(e);
++        }
++        final Update previous = pending;
++        pending = next;
++        final boolean changed = (previous == null) != (next == null) || (previous != null && !previous.version.equals(next.version));
++        if (changed) {
++            AndroidUtilities.runOnUIThread(() -> {
++                if (pending == null || (pending != previous && state != STATE_IDLE)) {
++                    resetDownload();
++                }
++                notifyChanged();
++            });
++        }
++    }
++
++    /** true if {@code remote} is a higher dotted version than {@code local}: 13.1.2 > 13.1.1, 1.3 > 1.2 */
++    public static boolean isNewer(String remote, String local) {
++        int[] r = parseVersion(remote);
++        int[] l = parseVersion(local);
++        for (int i = 0; i < Math.max(r.length, l.length); i++) {
++            int a = i < r.length ? r[i] : 0;
++            int b = i < l.length ? l[i] : 0;
++            if (a != b) {
++                return a > b;
++            }
++        }
++        return false;
++    }
++
++    private static int[] parseVersion(String version) {
++        String[] parts = version == null ? new String[0] : version.trim().split("[^0-9]+");
++        int count = 0;
++        int[] result = new int[parts.length];
++        for (String part : parts) {
++            if (part.isEmpty()) {
++                continue;
++            }
++            try {
++                result[count++] = Integer.parseInt(part);
++            } catch (NumberFormatException e) {
++                result[count++] = 0;
++            }
++        }
++        int[] trimmed = new int[count];
++        System.arraycopy(result, 0, trimmed, 0, count);
++        return trimmed;
++    }
++
++    public static void dismiss() {
++        Update update = pending;
++        if (update == null) {
++            return;
++        }
++        prefs().edit().putString("dismissed", update.version).apply();
++        pending = null;
++        resetDownload();
++        notifyChanged();
++    }
++
++    // ---------------------------------------------------------------- download
++
++    /** Starts the download (or installs, if already downloaded). Call on the UI thread. */
++    public static void startDownload() {
++        final Update update = pending;
++        if (update == null || state == STATE_RESOLVING || state == STATE_DOWNLOADING) {
++            return;
++        }
++        if (state == STATE_READY && readyFile != null && readyFile.exists()) {
++            install();
++            return;
++        }
++        final int account = UserConfig.selectedAccount;
++        if (!UserConfig.getInstance(account).isClientActivated()) {
++            setState(STATE_ERROR, 0f);
++            return;
++        }
++        Matcher m = PRIVATE_POST.matcher(update.link);
++        if (m.find()) {
++            fetchPost(account, Long.parseLong(m.group(1)), Integer.parseInt(m.group(2)));
++            return;
++        }
++        m = PUBLIC_POST.matcher(update.link);
++        if (!m.find()) {
++            setState(STATE_ERROR, 0f);
++            return;
++        }
++        final String username = m.group(1);
++        final int messageId = Integer.parseInt(m.group(2));
++        setState(STATE_RESOLVING, 0f);
++        MessagesController.getInstance(account).getUserNameResolver().resolve(username, peerId -> AndroidUtilities.runOnUIThread(() -> {
++            if (peerId == null || peerId == Long.MAX_VALUE || peerId >= 0) {
++                setState(STATE_ERROR, 0f);
++                return;
++            }
++            fetchPost(account, -peerId, messageId);
++        }));
++    }
++
++    private static void fetchPost(final int account, long channelId, final int messageId) {
++        setState(STATE_RESOLVING, 0f);
++        TLRPC.InputChannel inputChannel = MessagesController.getInstance(account).getInputChannel(channelId);
++        if (inputChannel == null) {
++            setState(STATE_ERROR, 0f);
++            return;
++        }
++        TLRPC.TL_channels_getMessages req = new TLRPC.TL_channels_getMessages();
++        req.channel = inputChannel;
++        req.id.add(messageId);
++        ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
++            if (response instanceof TLRPC.messages_Messages) {
++                TLRPC.messages_Messages res = (TLRPC.messages_Messages) response;
++                MessagesController.getInstance(account).putUsers(res.users, false);
++                MessagesController.getInstance(account).putChats(res.chats, false);
++                for (int i = 0; i < res.messages.size(); i++) {
++                    TLRPC.Message message = res.messages.get(i);
++                    if (message.id != messageId) {
++                        continue;
++                    }
++                    MessageObject messageObject = new MessageObject(account, message, false, true);
++                    TLRPC.Document doc = messageObject.getDocument();
++                    if (doc != null) {
++                        download(account, messageObject, doc);
++                        return;
++                    }
++                }
++            }
++            setState(STATE_ERROR, 0f);
++        }));
++    }
++
++    private static void download(int account, MessageObject messageObject, TLRPC.Document doc) {
++        downloadAccount = account;
++        document = doc;
++        downloadFileName = FileLoader.getAttachFileName(doc);
++        FileLoader fileLoader = FileLoader.getInstance(account);
++        File file = fileLoader.getPathToAttach(doc, true);
++        if (file != null && file.exists() && file.length() > 0 && file.length() >= doc.size) {
++            readyFile = file;
++            setState(STATE_READY, 1f);
++            install();
++            return;
++        }
++        NotificationCenter nc = NotificationCenter.getInstance(account);
++        nc.addObserver(downloadDelegate, NotificationCenter.fileLoadProgressChanged);
++        nc.addObserver(downloadDelegate, NotificationCenter.fileLoaded);
++        nc.addObserver(downloadDelegate, NotificationCenter.fileLoadFailed);
++        setState(STATE_DOWNLOADING, 0f);
++        fileLoader.loadFile(doc, messageObject, FileLoader.PRIORITY_NORMAL, 0);
++    }
++
++    private static final NotificationCenter.NotificationCenterDelegate downloadDelegate = (id, account, args) -> {
++        if (document == null || downloadFileName == null || args.length == 0 || !downloadFileName.equals(args[0])) {
++            return;
++        }
++        if (id == NotificationCenter.fileLoadProgressChanged) {
++            Long loaded = (Long) args[1];
++            Long total = (Long) args[2];
++            if (loaded != null && total != null && total > 0) {
++                setState(STATE_DOWNLOADING, Math.min(1f, loaded / (float) total));
++            }
++        } else if (id == NotificationCenter.fileLoaded) {
++            removeObservers();
++            readyFile = FileLoader.getInstance(downloadAccount).getPathToAttach(document, true);
++            setState(STATE_READY, 1f);
++            install();
++        } else if (id == NotificationCenter.fileLoadFailed) {
++            removeObservers();
++            setState(STATE_ERROR, 0f);
++        }
++    };
++
++    private static void removeObservers() {
++        NotificationCenter nc = NotificationCenter.getInstance(downloadAccount);
++        nc.removeObserver(downloadDelegate, NotificationCenter.fileLoadProgressChanged);
++        nc.removeObserver(downloadDelegate, NotificationCenter.fileLoaded);
++        nc.removeObserver(downloadDelegate, NotificationCenter.fileLoadFailed);
++    }
++
++    public static void install() {
++        Activity activity = LaunchActivity.instance;
++        if (activity == null || readyFile == null || !readyFile.exists()) {
++            return;
++        }
++        String mime = document != null && document.mime_type != null ? document.mime_type : "application/vnd.android.package-archive";
++        AndroidUtilities.openForView(readyFile, downloadFileName, mime, activity, null, false);
++    }
++
++    private static void resetDownload() {
++        removeObservers();
++        state = STATE_IDLE;
++        progress = 0f;
++        readyFile = null;
++        document = null;
++        downloadFileName = null;
++    }
++
++    private static void setState(int newState, float newProgress) {
++        state = newState;
++        progress = newProgress;
++        notifyChanged();
++    }
++
++    private static void notifyChanged() {
++        AndroidUtilities.runOnUIThread(() -> NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.cookiegramUpdateChanged));
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/NotificationCenter.java b/TMessagesProj/src/main/java/org/telegram/messenger/NotificationCenter.java
+index f676700..307bb53 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/NotificationCenter.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/NotificationCenter.java
+@@ -386,6 +386,7 @@ public class NotificationCenter {
+     public static final int communityPendingRequestsUpdate = totalEvents++;
+     public static final int communitySwitchedCollapsed = totalEvents++;
+     public static final int cookiegramBadgesUpdated = totalEvents++;
++    public static final int cookiegramUpdateChanged = totalEvents++;
+ 
+     public static boolean alreadyLogged;
+ 
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/CookiegramUpdateBanner.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/CookiegramUpdateBanner.java
+new file mode 100644
+index 0000000..33b3b85
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/CookiegramUpdateBanner.java
+@@ -0,0 +1,215 @@
++package org.telegram.ui.Components;
++
++import android.content.Context;
++import android.graphics.Canvas;
++import android.graphics.Outline;
++import android.graphics.Paint;
++import android.graphics.PorterDuff;
++import android.graphics.PorterDuffColorFilter;
++import android.graphics.RectF;
++import android.graphics.drawable.GradientDrawable;
++import android.text.TextUtils;
++import android.util.TypedValue;
++import android.view.Gravity;
++import android.view.View;
++import android.view.ViewGroup;
++import android.view.ViewOutlineProvider;
++import android.widget.FrameLayout;
++import android.widget.ImageView;
++import android.widget.LinearLayout;
++import android.widget.TextView;
++
++import androidx.core.graphics.ColorUtils;
++
++import org.telegram.messenger.AndroidUtilities;
++import org.telegram.messenger.CookiegramUpdater;
++import org.telegram.messenger.LocaleController;
++import org.telegram.messenger.NotificationCenter;
++import org.telegram.messenger.R;
++import org.telegram.ui.ActionBar.Theme;
++
++/**
++ * Card at the top of the screen: "Update available" with a download / install button and a progress bar.
++ * Driven by {@link CookiegramUpdater}.
++ */
++public class CookiegramUpdateBanner extends FrameLayout implements NotificationCenter.NotificationCenterDelegate {
++
++    private final TextView titleView;
++    private final TextView subtitleView;
++    private final TextView actionView;
++    private final ImageView closeView;
++    private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
++    private final RectF barRect = new RectF();
++    private boolean shown;
++
++    public CookiegramUpdateBanner(Context context) {
++        super(context);
++        setVisibility(GONE);
++        setWillNotDraw(false);
++        setElevation(AndroidUtilities.dp(6));
++
++        GradientDrawable background = new GradientDrawable();
++        background.setCornerRadius(AndroidUtilities.dp(22));
++        background.setColor(Theme.getColor(Theme.key_dialogBackground));
++        background.setStroke(AndroidUtilities.dp(1), ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_featuredStickers_addButton), 70));
++        setBackground(background);
++
++        LinearLayout row = new LinearLayout(context);
++        row.setOrientation(LinearLayout.HORIZONTAL);
++        row.setGravity(Gravity.CENTER_VERTICAL);
++        row.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(8), AndroidUtilities.dp(14));
++        addView(row, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
++
++        ImageView iconView = new ImageView(context);
++        iconView.setScaleType(ImageView.ScaleType.FIT_CENTER);
++        iconView.setImageDrawable(context.getPackageManager().getApplicationIcon(context.getApplicationInfo()));
++        iconView.setOutlineProvider(new ViewOutlineProvider() {
++            @Override
++            public void getOutline(View view, Outline outline) {
++                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), AndroidUtilities.dp(11));
++            }
++        });
++        iconView.setClipToOutline(true);
++        row.addView(iconView, LayoutHelper.createLinear(44, 44));
++
++        LinearLayout texts = new LinearLayout(context);
++        texts.setOrientation(LinearLayout.VERTICAL);
++        row.addView(texts, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 12, 0, 8, 0));
++
++        titleView = new TextView(context);
++        titleView.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
++        titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
++        titleView.setTypeface(AndroidUtilities.bold());
++        titleView.setSingleLine(true);
++        titleView.setEllipsize(TextUtils.TruncateAt.END);
++        texts.addView(titleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
++
++        subtitleView = new TextView(context);
++        subtitleView.setTextColor(Theme.getColor(Theme.key_dialogTextGray2));
++        subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
++        subtitleView.setSingleLine(true);
++        subtitleView.setEllipsize(TextUtils.TruncateAt.END);
++        texts.addView(subtitleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 2, 0, 0));
++
++        actionView = new TextView(context);
++        actionView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
++        actionView.setTypeface(AndroidUtilities.bold());
++        actionView.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
++        actionView.setGravity(Gravity.CENTER);
++        actionView.setPadding(AndroidUtilities.dp(16), 0, AndroidUtilities.dp(16), 0);
++        actionView.setBackground(Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(18), Theme.getColor(Theme.key_featuredStickers_addButton), Theme.getColor(Theme.key_featuredStickers_addButtonPressed)));
++        actionView.setOnClickListener(v -> CookiegramUpdater.startDownload());
++        row.addView(actionView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 36));
++
++        closeView = new ImageView(context);
++        closeView.setScaleType(ImageView.ScaleType.CENTER);
++        closeView.setImageResource(R.drawable.msg_close);
++        closeView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_dialogTextGray2), PorterDuff.Mode.SRC_IN));
++        closeView.setOnClickListener(v -> CookiegramUpdater.dismiss());
++        row.addView(closeView, LayoutHelper.createLinear(36, 36, 4, 0, 0, 0));
++    }
++
++    @Override
++    protected void onAttachedToWindow() {
++        super.onAttachedToWindow();
++        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.cookiegramUpdateChanged);
++        update();
++    }
++
++    @Override
++    protected void onDetachedFromWindow() {
++        super.onDetachedFromWindow();
++        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.cookiegramUpdateChanged);
++    }
++
++    @Override
++    public void didReceivedNotification(int id, int account, Object... args) {
++        if (id == NotificationCenter.cookiegramUpdateChanged) {
++            update();
++        }
++    }
++
++    private void update() {
++        final CookiegramUpdater.Update update = CookiegramUpdater.getPending();
++        if (update == null) {
++            hide();
++            return;
++        }
++        final int state = CookiegramUpdater.getState();
++        final boolean busy = state == CookiegramUpdater.STATE_RESOLVING || state == CookiegramUpdater.STATE_DOWNLOADING;
++
++        titleView.setText(LocaleController.getString(R.string.CgUpdateTitle));
++        String subtitle = LocaleController.formatString("CgUpdateVersion", R.string.CgUpdateVersion, update.version);
++        if (!TextUtils.isEmpty(update.text)) {
++            int lineEnd = update.text.indexOf('\n');
++            subtitle += " · " + (lineEnd > 0 ? update.text.substring(0, lineEnd) : update.text);
++        }
++        subtitleView.setText(subtitle);
++
++        if (state == CookiegramUpdater.STATE_DOWNLOADING) {
++            actionView.setText(Math.round(CookiegramUpdater.getProgress() * 100) + "%");
++        } else if (state == CookiegramUpdater.STATE_RESOLVING) {
++            actionView.setText("…");
++        } else if (state == CookiegramUpdater.STATE_READY) {
++            actionView.setText(LocaleController.getString(R.string.CgUpdateInstall));
++        } else if (state == CookiegramUpdater.STATE_ERROR) {
++            actionView.setText(LocaleController.getString(R.string.CgUpdateRetry));
++        } else {
++            actionView.setText(LocaleController.getString(R.string.CgUpdateDownload));
++        }
++        actionView.setEnabled(!busy);
++        actionView.setAlpha(busy ? 0.75f : 1f);
++        closeView.setVisibility(busy ? GONE : VISIBLE);
++        show();
++        invalidate();
++    }
++
++    private void show() {
++        ViewGroup.LayoutParams lp = getLayoutParams();
++        if (lp instanceof MarginLayoutParams) {
++            int top = AndroidUtilities.statusBarHeight + AndroidUtilities.dp(8);
++            if (((MarginLayoutParams) lp).topMargin != top) {
++                ((MarginLayoutParams) lp).topMargin = top;
++                requestLayout();
++            }
++        }
++        if (shown) {
++            return;
++        }
++        shown = true;
++        setVisibility(VISIBLE);
++        setTranslationY(-AndroidUtilities.dp(140));
++        animate().translationY(0).setDuration(280).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
++    }
++
++    private void hide() {
++        if (!shown) {
++            return;
++        }
++        shown = false;
++        animate().translationY(-(getHeight() + AndroidUtilities.dp(60))).setDuration(220).setInterpolator(CubicBezierInterpolator.DEFAULT).withEndAction(() -> {
++            if (!shown) {
++                setVisibility(GONE);
++            }
++        }).start();
++    }
++
++    @Override
++    protected void dispatchDraw(Canvas canvas) {
++        super.dispatchDraw(canvas);
++        if (CookiegramUpdater.getState() != CookiegramUpdater.STATE_DOWNLOADING) {
++            return;
++        }
++        final int accent = Theme.getColor(Theme.key_featuredStickers_addButton);
++        final float left = AndroidUtilities.dp(16);
++        final float right = getWidth() - AndroidUtilities.dp(16);
++        final float top = getHeight() - AndroidUtilities.dp(10);
++        final float bottom = top + AndroidUtilities.dp(3);
++        barPaint.setColor(ColorUtils.setAlphaComponent(accent, 50));
++        barRect.set(left, top, right, bottom);
++        canvas.drawRoundRect(barRect, AndroidUtilities.dp(1.5f), AndroidUtilities.dp(1.5f), barPaint);
++        barPaint.setColor(accent);
++        barRect.set(left, top, left + (right - left) * CookiegramUpdater.getProgress(), bottom);
++        canvas.drawRoundRect(barRect, AndroidUtilities.dp(1.5f), AndroidUtilities.dp(1.5f), barPaint);
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+index 187abae..81324ac 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+@@ -97,6 +97,7 @@ import org.telegram.messenger.AccountInstance;
+ import org.telegram.messenger.AndroidUtilities;
+ import org.telegram.messenger.AnimationNotificationsLocker;
+ import org.telegram.messenger.ApplicationLoader;
++import org.telegram.messenger.CookiegramUpdater;
+ import org.telegram.messenger.AutoDeleteMediaTask;
+ import org.telegram.messenger.BackupAgent;
+ import org.telegram.messenger.BetaUpdate;
+@@ -190,6 +191,7 @@ import org.telegram.ui.Components.FolderBottomSheet;
+ import org.telegram.ui.Components.Forum.ForumUtilities;
+ import org.telegram.ui.Components.GroupCallPip;
+ import org.telegram.ui.Components.JoinGroupAlert;
++import org.telegram.ui.Components.CookiegramUpdateBanner;
+ import org.telegram.ui.Components.LayoutHelper;
+ import org.telegram.ui.Components.PasscodeView;
+ import org.telegram.ui.Components.PasscodeViewDialog;
+@@ -674,6 +676,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
+         frameLayout.addView(themeSwitchSunView, LayoutHelper.createFrame(48, 48));
+         themeSwitchSunView.setVisibility(View.GONE);
+         frameLayout.addView(bottomSheetTabsOverlay = new BottomSheetTabsOverlay(this));
++        frameLayout.addView(new CookiegramUpdateBanner(this), LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, 10, 0, 10, 0));
+         frameLayout.addView(fireworksOverlay = new FireworksOverlay(this) {
+             {
+                 setVisibility(GONE);
+@@ -7261,6 +7264,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
+     protected void onResume() {
+         super.onResume();
+         isResumed = true;
++        CookiegramUpdater.refreshIfStale(30 * 60 * 1000L);
+         pipActivityHandler.onResume();
+         if (onResumeStaticCallback != null) {
+             onResumeStaticCallback.run();
+diff --git a/TMessagesProj/src/main/res/values-ru/strings.xml b/TMessagesProj/src/main/res/values-ru/strings.xml
+index 5d32d92..ae0664a 100644
+--- a/TMessagesProj/src/main/res/values-ru/strings.xml
++++ b/TMessagesProj/src/main/res/values-ru/strings.xml
+@@ -278,4 +278,9 @@
+     <string name="CgLinkChannel">Канал</string>
+     <string name="CgLinkChat">Чат</string>
+     <string name="CgLinkJoin">Присоединиться</string>
++    <string name="CgUpdateTitle">Доступно обновление</string>
++    <string name="CgUpdateVersion">Cookiegram %1$s</string>
++    <string name="CgUpdateDownload">Скачать</string>
++    <string name="CgUpdateInstall">Установить</string>
++    <string name="CgUpdateRetry">Повторить</string>
+ </resources>
+\ No newline at end of file
+diff --git a/TMessagesProj/src/main/res/values/strings.xml b/TMessagesProj/src/main/res/values/strings.xml
+index 4e33f8e..a9de1cd 100644
+--- a/TMessagesProj/src/main/res/values/strings.xml
++++ b/TMessagesProj/src/main/res/values/strings.xml
+@@ -11644,4 +11644,9 @@
+     <string name="CgLinkChannel">Channel</string>
+     <string name="CgLinkChat">Chat</string>
+     <string name="CgLinkJoin">Join</string>
++    <string name="CgUpdateTitle">Update available</string>
++    <string name="CgUpdateVersion">Cookiegram %1$s</string>
++    <string name="CgUpdateDownload">Download</string>
++    <string name="CgUpdateInstall">Install</string>
++    <string name="CgUpdateRetry">Retry</string>
+ </resources>
+diff --git a/upd.json b/upd.json
+new file mode 100644
+index 0000000..d78e50b
+--- /dev/null
++++ b/upd.json
+@@ -0,0 +1,5 @@
++{
++  "version": "13.1.1",
++  "link": "",
++  "changelog": ""
++}

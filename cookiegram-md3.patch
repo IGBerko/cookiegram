@@ -1,0 +1,726 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/AudioPlayerAlert.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/AudioPlayerAlert.java
+index f0a2149..38e2eb4 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/AudioPlayerAlert.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/AudioPlayerAlert.java
+@@ -112,6 +112,7 @@ import org.telegram.ui.ActionBar.AlertDialog;
+ import org.telegram.ui.ActionBar.BaseFragment;
+ import org.telegram.ui.ActionBar.BottomSheet;
+ import org.telegram.ui.ActionBar.SimpleTextView;
++import org.telegram.utils.settings.SharedSettings;
+ import org.telegram.ui.ActionBar.Theme;
+ import org.telegram.ui.ActionBar.ThemeDescription;
+ import org.telegram.ui.Adapters.FiltersView;
+@@ -583,7 +584,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
+             protected TextView createTextView() {
+                 final TextView textView = new MarqueeTextView(context);
+                 textView.setTextColor(getThemedColor(Theme.key_player_actionBarTitle));
+-                textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
++                textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, md3Player ? 20 : 17);
+                 textView.setTypeface(AndroidUtilities.bold());
+                 textView.setEllipsize(TextUtils.TruncateAt.END);
+                 textView.setSingleLine(true);
+@@ -597,7 +598,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
+             protected TextView createTextView() {
+                 final TextView textView = new MarqueeTextView(context);
+                 textView.setTextColor(getThemedColor(Theme.key_player_time));
+-                textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
++                textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, md3Player ? 14 : 13);
+                 textView.setEllipsize(TextUtils.TruncateAt.END);
+                 textView.setSingleLine(true);
+                 textView.setPadding(dp(6), 0, dp(6), dp(1));
+@@ -626,7 +627,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
+                 return textView;
+             }
+         };
+-        playerLayout.addView(authorTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT, 14, 50, 20, 0));
++        playerLayout.addView(authorTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT, 14, md3Player ? 50 : 47, 20, 0));
+ 
+         seekBarView = new SeekBarView(context, resourcesProvider) {
+             @Override
+@@ -638,7 +639,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
+             }
+         };
+         seekBarView.setLineWidth(4);
+-        seekBarView.setMd3Style(true);
++        seekBarView.setMd3Style(md3Player || SharedSettings.md3(SharedSettings.md3Slider));
+         seekBarView.setDelegate(new SeekBarView.SeekBarViewDelegate() {
+             @Override
+             public void onSeekBarDrag(boolean stop, float progress) {
+@@ -958,25 +959,36 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
+         prevButton.setLayerColor("Triangle 3", iconColor);
+         prevButton.setLayerColor("Triangle 4", iconColor);
+         prevButton.setLayerColor("Rectangle 4", iconColor);
+-        prevButton.setBackground(md3Container(Theme.multAlpha(getThemedColor(Theme.key_featuredStickers_addButton), 0.14f), Theme.multAlpha(getThemedColor(Theme.key_featuredStickers_addButton), 0.2f), dp(26)));
+-        bottomView.addView(prevButton, LayoutHelper.createFrame(52, 52, Gravity.LEFT | Gravity.TOP));
++        if (md3Player) {
++            prevButton.setBackground(md3Container(Theme.multAlpha(getThemedColor(Theme.key_featuredStickers_addButton), 0.14f), Theme.multAlpha(getThemedColor(Theme.key_featuredStickers_addButton), 0.2f), dp(26)));
++            bottomView.addView(prevButton, LayoutHelper.createFrame(52, 52, Gravity.LEFT | Gravity.TOP));
++        } else {
++            prevButton.setBackgroundDrawable(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), 1, dp(22)));
++            bottomView.addView(prevButton, LayoutHelper.createFrame(48, 48, Gravity.LEFT | Gravity.TOP));
++        }
+         prevButton.setContentDescription(LocaleController.getString(R.string.AccDescrPrevious));
+ 
+         buttons[2] = playButton = new ImageView(context);
+         playButton.setScaleType(ImageView.ScaleType.CENTER);
+         playButton.setImageDrawable(playPauseDrawable = new PlayPauseDrawable(28));
+         playPauseDrawable.setPause(!MediaController.getInstance().isMessagePaused(), false);
+-        playButton.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_featuredStickers_buttonText), PorterDuff.Mode.MULTIPLY));
+-        playFill = new GradientDrawable();
+-        playFill.setColor(getThemedColor(Theme.key_featuredStickers_addButton));
+-        playMask = new GradientDrawable();
+-        playMask.setColor(0xffffffff);
+-        playButton.setBackground(new RippleDrawable(ColorStateList.valueOf(Theme.multAlpha(getThemedColor(Theme.key_featuredStickers_buttonText), 0.25f)), playFill, playMask));
+-        updatePlayShape(!MediaController.getInstance().isMessagePaused(), false);
+-        if (seekBarView != null) {
+-            seekBarView.setWaveAnimated(!MediaController.getInstance().isMessagePaused());
++        if (md3Player) {
++            playButton.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_featuredStickers_buttonText), PorterDuff.Mode.MULTIPLY));
++            playFill = new GradientDrawable();
++            playFill.setColor(getThemedColor(Theme.key_featuredStickers_addButton));
++            playMask = new GradientDrawable();
++            playMask.setColor(0xffffffff);
++            playButton.setBackground(new RippleDrawable(ColorStateList.valueOf(Theme.multAlpha(getThemedColor(Theme.key_featuredStickers_buttonText), 0.25f)), playFill, playMask));
++            updatePlayShape(!MediaController.getInstance().isMessagePaused(), false);
++            if (seekBarView != null) {
++                seekBarView.setWaveAnimated(!MediaController.getInstance().isMessagePaused());
++            }
++            bottomView.addView(playButton, LayoutHelper.createFrame(80, 60, Gravity.LEFT | Gravity.TOP));
++        } else {
++            playButton.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_player_button), PorterDuff.Mode.MULTIPLY));
++            playButton.setBackgroundDrawable(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), 1, dp(24)));
++            bottomView.addView(playButton, LayoutHelper.createFrame(48, 48, Gravity.LEFT | Gravity.TOP));
+         }
+-        bottomView.addView(playButton, LayoutHelper.createFrame(80, 60, Gravity.LEFT | Gravity.TOP));
+         playButton.setOnClickListener(v -> {
+             if (MediaController.getInstance().isDownloadingCurrentMessage()) {
+                 return;
+@@ -1086,8 +1098,13 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
+         nextButton.setLayerColor("Triangle 4", iconColor);
+         nextButton.setLayerColor("Rectangle 4", iconColor);
+         nextButton.setRotation(180f);
+-        nextButton.setBackground(md3Container(Theme.multAlpha(getThemedColor(Theme.key_featuredStickers_addButton), 0.14f), Theme.multAlpha(getThemedColor(Theme.key_featuredStickers_addButton), 0.2f), dp(26)));
+-        bottomView.addView(nextButton, LayoutHelper.createFrame(52, 52, Gravity.LEFT | Gravity.TOP));
++        if (md3Player) {
++            nextButton.setBackground(md3Container(Theme.multAlpha(getThemedColor(Theme.key_featuredStickers_addButton), 0.14f), Theme.multAlpha(getThemedColor(Theme.key_featuredStickers_addButton), 0.2f), dp(26)));
++            bottomView.addView(nextButton, LayoutHelper.createFrame(52, 52, Gravity.LEFT | Gravity.TOP));
++        } else {
++            nextButton.setBackgroundDrawable(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), 1, dp(22)));
++            bottomView.addView(nextButton, LayoutHelper.createFrame(48, 48, Gravity.LEFT | Gravity.TOP));
++        }
+         nextButton.setContentDescription(LocaleController.getString(R.string.Next));
+ 
+         buttons[4] = optionsButton = new ActionBarMenuItem(context, null, 0, iconColor, false, resourcesProvider);
+@@ -1676,6 +1693,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
+         }
+     }
+ 
++    private final boolean md3Player = SharedSettings.md3(SharedSettings.md3Player);
+     private GradientDrawable playFill;
+     private GradientDrawable playMask;
+     private ValueAnimator playShapeAnimator;
+@@ -1739,7 +1757,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
+             if (speedIcon != null) {
+                 speedIcon.setColor(color);
+             }
+-            playbackSpeedButton.setBackground(md3Outlined(Theme.multAlpha(color, 0.45f), Theme.multAlpha(color, 0.2f), dp(14)));
++            playbackSpeedButton.setBackground(md3Player ? md3Outlined(Theme.multAlpha(color, 0.45f), Theme.multAlpha(color, 0.2f), dp(14)) : Theme.createSelectorDrawable(color & 0x19ffffff, 1, dp(14)));
+         }
+         if (castItem != null) {
+             castItem.setEnabledByColor(castItemButton != null && castItemButton.isConnected(), getThemedColor(Theme.key_actionBarDefaultSubmenuItem), getThemedColor(Theme.key_actionBarDefaultSubmenuItemIcon), getThemedColor(Theme.key_featuredStickers_addButton));
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/FragmentFloatingButton.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/FragmentFloatingButton.java
+index ce63f66..e3dd32c 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/FragmentFloatingButton.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/FragmentFloatingButton.java
+@@ -7,7 +7,12 @@ import static org.telegram.messenger.AndroidUtilities.lerp;
+ import android.annotation.SuppressLint;
+ import android.content.Context;
+ import android.graphics.Canvas;
++import android.content.res.ColorStateList;
++import android.graphics.Outline;
+ import android.graphics.PorterDuff;
++import android.graphics.drawable.GradientDrawable;
++import android.graphics.drawable.RippleDrawable;
++import android.view.ViewOutlineProvider;
+ import android.view.Gravity;
+ import android.view.View;
+ import android.widget.FrameLayout;
+@@ -21,6 +26,7 @@ import androidx.annotation.RawRes;
+ import org.telegram.messenger.LocaleController;
+ import org.telegram.messenger.utils.ViewOutlineProviderImpl;
+ import org.telegram.ui.ActionBar.Theme;
++import org.telegram.utils.settings.SharedSettings;
+ import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
+ import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProviderThemed;
+ import org.telegram.ui.Components.blur3.source.BlurredBackgroundSourceColor;
+@@ -163,10 +169,29 @@ public class FragmentFloatingButton extends FrameLayout implements FactorAnimato
+         } else {
+             imageView.setColorFilter(Theme.getColor(Theme.key_chats_actionIcon, resourcesProvider), PorterDuff.Mode.SRC_IN);
+             progressView.setProgressColor(Theme.getColor(Theme.key_chats_actionIcon, resourcesProvider));
+-            setBackground(Theme.createSimpleSelectorCircleDrawable(dp(48),
+-                Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider),
+-                Theme.getColor(Theme.key_featuredStickers_addButtonPressed, resourcesProvider)
+-            ));
++            if (SharedSettings.md3(SharedSettings.md3Fab)) {
++                // Material 3: rounded square instead of a circle
++                final float radius = dp(15);
++                GradientDrawable fill = new GradientDrawable();
++                fill.setColor(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider));
++                fill.setCornerRadius(radius);
++                GradientDrawable mask = new GradientDrawable();
++                mask.setColor(0xffffffff);
++                mask.setCornerRadius(radius);
++                setBackground(new RippleDrawable(ColorStateList.valueOf(Theme.getColor(Theme.key_featuredStickers_addButtonPressed, resourcesProvider)), fill, mask));
++                setOutlineProvider(new ViewOutlineProvider() {
++                    @Override
++                    public void getOutline(View view, Outline outline) {
++                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radius);
++                    }
++                });
++            } else {
++                setOutlineProvider(ViewOutlineProviderImpl.BOUNDS_OVAL);
++                setBackground(Theme.createSimpleSelectorCircleDrawable(dp(48),
++                    Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider),
++                    Theme.getColor(Theme.key_featuredStickers_addButtonPressed, resourcesProvider)
++                ));
++            }
+         }
+     }
+ 
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/SeekBarView.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/SeekBarView.java
+index a27ad16..4a53583 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/SeekBarView.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/SeekBarView.java
+@@ -43,6 +43,7 @@ import org.telegram.messenger.FileLog;
+ import org.telegram.messenger.MessageObject;
+ import org.telegram.messenger.MessagesController;
+ import org.telegram.messenger.Utilities;
++import org.telegram.utils.settings.SharedSettings;
+ import org.telegram.ui.ActionBar.Theme;
+ import org.telegram.ui.Adapters.FiltersView;
+ import org.telegram.ui.DialogsActivity;
+@@ -107,6 +108,7 @@ public class SeekBarView extends FrameLayout {
+         super(context);
+         this.resourcesProvider = resourcesProvider;
+         setWillNotDraw(false);
++        md3 = SharedSettings.md3(SharedSettings.md3Slider);
+         innerPaint1 = new Paint(Paint.ANTI_ALIAS_FLAG);
+ 
+         outerPaint1 = new Paint(Paint.ANTI_ALIAS_FLAG);
+@@ -602,7 +604,7 @@ public class SeekBarView extends FrameLayout {
+ 
+         // active: sine wave, drawn as a rounded stroke
+         if (activeEnd - left > 1f) {
+-            final float amplitude = pressed ? 0f : AndroidUtilities.dp(3);
++            final float amplitude = (pressed || !waveAnimated) ? 0f : AndroidUtilities.dp(3);
+             final float wavelength = AndroidUtilities.dp(28);
+             final float step = AndroidUtilities.dp(2);
+             wavePaint.setStyle(Paint.Style.STROKE);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/CookiegramAppearanceActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/CookiegramAppearanceActivity.java
+index 9be5696..b7c0cd1 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/CookiegramAppearanceActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/CookiegramAppearanceActivity.java
+@@ -5,9 +5,18 @@ import android.animation.AnimatorListenerAdapter;
+ import android.animation.ArgbEvaluator;
+ import android.animation.ValueAnimator;
+ import android.content.Context;
++import android.graphics.Canvas;
++import android.graphics.Paint;
++import android.graphics.Path;
++import android.text.TextUtils;
++import android.util.TypedValue;
++import android.view.Gravity;
++import android.view.MotionEvent;
+ import android.view.View;
+ import android.view.ViewGroup;
+ import android.widget.FrameLayout;
++import android.widget.ImageView;
++import android.widget.TextView;
+ 
+ import androidx.core.graphics.ColorUtils;
+ import androidx.recyclerview.widget.LinearLayoutManager;
+@@ -16,6 +25,7 @@ import androidx.recyclerview.widget.RecyclerView;
+ import org.telegram.messenger.AndroidUtilities;
+ import org.telegram.messenger.LocaleController;
+ import org.telegram.messenger.R;
++import org.telegram.utils.settings.BooleanSetting;
+ import org.telegram.utils.settings.SharedSettings;
+ import org.telegram.ui.ActionBar.ActionBar;
+ import org.telegram.ui.ActionBar.BackDrawable;
+@@ -27,15 +37,18 @@ import org.telegram.ui.Cells.TextCheckCell;
+ import org.telegram.ui.Cells.TextInfoPrivacyCell;
+ import org.telegram.ui.Components.LayoutHelper;
+ import org.telegram.ui.Components.RecyclerListView;
++import org.telegram.ui.Components.Switch;
+ 
+ import java.util.Locale;
+ 
+ public class CookiegramAppearanceActivity extends BaseFragment {
+ 
+-    private static final int VIEW_HEADER = 0, VIEW_CHECK = 1, VIEW_INFO = 2, VIEW_TEXT = 3;
++    private static final int VIEW_HEADER = 0, VIEW_CHECK = 1, VIEW_INFO = 2, VIEW_TEXT = 3, VIEW_MD3_MASTER = 4, VIEW_MD3_ITEM = 5;
++    private static final int MD3_ITEMS = 3;
+ 
+     private RecyclerListView listView;
+     private LinearLayoutManager layoutManager;
++    private ListAdapter adapter;
+ 
+     private int rowCount;
+     private int designHeaderRow;
+@@ -44,6 +57,14 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+     private int menuHeaderRow;
+     private int menuOrderRow;
+     private int menuInfoRow;
++    private int md3HeaderRow;
++    private int md3MasterRow;
++    private int md3SliderRow;
++    private int md3PlayerRow;
++    private int md3FabRow;
++    private int md3InfoRow;
++
++    private boolean md3Expanded = true;
+ 
+     private final String highlightKey;
+ 
+@@ -55,8 +76,7 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+         this.highlightKey = highlightKey;
+     }
+ 
+-    @Override
+-    public boolean onFragmentCreate() {
++    private void updateRows() {
+         rowCount = 0;
+         designHeaderRow = rowCount++;
+         toggleDesignRow = rowCount++;
+@@ -64,10 +84,25 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+         menuHeaderRow = rowCount++;
+         menuOrderRow = rowCount++;
+         menuInfoRow = rowCount++;
++        md3HeaderRow = rowCount++;
++        md3MasterRow = rowCount++;
++        if (md3Expanded) {
++            md3SliderRow = rowCount++;
++            md3PlayerRow = rowCount++;
++            md3FabRow = rowCount++;
++        } else {
++            md3SliderRow = md3PlayerRow = md3FabRow = -1;
++        }
++        md3InfoRow = rowCount++;
++    }
++
++    @Override
++    public boolean onFragmentCreate() {
++        updateRows();
+         return super.onFragmentCreate();
+     }
+ 
+-    // Новая настройка: добавь строку выше и case здесь.
++    // New setting: add a row above and a case here.
+     private int rowForKey(String key) {
+         if (key == null) {
+             return -1;
+@@ -81,6 +116,14 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+                 return menuHeaderRow;
+             case "menu/order":
+                 return menuOrderRow;
++            case "md3":
++                return md3HeaderRow;
++            case "md3/slider":
++                return md3SliderRow;
++            case "md3/player":
++                return md3PlayerRow;
++            case "md3/fab":
++                return md3FabRow;
+         }
+         return -1;
+     }
+@@ -106,7 +149,7 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+         listView = new RecyclerListView(context);
+         listView.setVerticalScrollBarEnabled(false);
+         listView.setLayoutManager(layoutManager = new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
+-        listView.setAdapter(new ListAdapter(context));
++        listView.setAdapter(adapter = new ListAdapter(context));
+         actionBar.setAdaptiveBackground(listView);
+         frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+ 
+@@ -116,6 +159,19 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+                 ((TextCheckCell) view).setChecked(value);
+             } else if (position == menuOrderRow) {
+                 presentFragment(new CookiegramMenuOrderActivity());
++            } else if (position == md3MasterRow) {
++                if (view instanceof Md3MasterCell && ((Md3MasterCell) view).lastDownInSwitchZone()) {
++                    SharedSettings.md3Enabled.toggle();
++                    adapter.notifyItemRangeChanged(md3MasterRow, 1 + (md3Expanded ? MD3_ITEMS : 0));
++                } else {
++                    toggleMd3Expanded();
++                }
++            } else if (position == md3SliderRow) {
++                toggleMd3Part(SharedSettings.md3Slider, position);
++            } else if (position == md3PlayerRow) {
++                toggleMd3Part(SharedSettings.md3Player, position);
++            } else if (position == md3FabRow) {
++                toggleMd3Part(SharedSettings.md3Fab, position);
+             }
+         });
+ 
+@@ -132,6 +188,37 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+         return fragmentView;
+     }
+ 
++    private void toggleMd3Part(BooleanSetting setting, int position) {
++        setting.toggle();
++        adapter.notifyItemChanged(position);
++        adapter.notifyItemChanged(md3MasterRow);
++    }
++
++    private void toggleMd3Expanded() {
++        md3Expanded = !md3Expanded;
++        updateRows();
++        if (md3Expanded) {
++            adapter.notifyItemRangeInserted(md3MasterRow + 1, MD3_ITEMS);
++        } else {
++            adapter.notifyItemRangeRemoved(md3MasterRow + 1, MD3_ITEMS);
++        }
++        adapter.notifyItemChanged(md3MasterRow);
++    }
++
++    private static int md3EnabledCount() {
++        int count = 0;
++        if (SharedSettings.md3Slider.get()) {
++            count++;
++        }
++        if (SharedSettings.md3Player.get()) {
++            count++;
++        }
++        if (SharedSettings.md3Fab.get()) {
++            count++;
++        }
++        return count;
++    }
++
+     private void flashRow(int position) {
+         if (listView == null) {
+             return;
+@@ -155,6 +242,170 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+         animator.start();
+     }
+ 
++    // ------------------------------------------------------------------ cells
++
++    /** "Material Design 3  3/3 v" on the left (expands the list) and the master switch on the right. */
++    private static class Md3MasterCell extends FrameLayout {
++        private final TextView titleView;
++        private final TextView countView;
++        private final ImageView arrowView;
++        private final Switch switchView;
++        private float downX;
++
++        Md3MasterCell(Context context) {
++            super(context);
++            setWillNotDraw(false);
++            setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
++
++            titleView = new TextView(context);
++            titleView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
++            titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
++            titleView.setSingleLine(true);
++            titleView.setEllipsize(TextUtils.TruncateAt.END);
++            titleView.setGravity(Gravity.CENTER_VERTICAL);
++            addView(titleView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT, Gravity.LEFT | Gravity.CENTER_VERTICAL, 21, 0, 0, 0));
++
++            countView = new TextView(context);
++            countView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
++            countView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
++            countView.setTypeface(AndroidUtilities.bold());
++            countView.setGravity(Gravity.CENTER_VERTICAL);
++            addView(countView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT, Gravity.LEFT | Gravity.CENTER_VERTICAL, 190, 0, 0, 0));
++
++            arrowView = new ImageView(context);
++            arrowView.setImageResource(R.drawable.arrow_more);
++            arrowView.setColorFilter(new android.graphics.PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText), android.graphics.PorterDuff.Mode.SRC_IN));
++            addView(arrowView, LayoutHelper.createFrame(20, 20, Gravity.LEFT | Gravity.CENTER_VERTICAL, 230, 0, 0, 0));
++
++            switchView = new Switch(context);
++            switchView.setColors(Theme.key_switch2Track, Theme.key_switch2TrackChecked, Theme.key_windowBackgroundWhite, Theme.key_windowBackgroundWhite);
++            addView(switchView, LayoutHelper.createFrame(37, 20, Gravity.RIGHT | Gravity.CENTER_VERTICAL, 22, 0, 22, 0));
++        }
++
++        void set(String title, int enabled, boolean expanded, boolean masterOn) {
++            titleView.setText(title);
++            countView.setText(enabled + "/" + MD3_ITEMS);
++            arrowView.setRotation(expanded ? 180f : 0f);
++            switchView.setChecked(masterOn, false);
++        }
++
++        boolean lastDownInSwitchZone() {
++            return downX > getWidth() - AndroidUtilities.dp(86);
++        }
++
++        @Override
++        public boolean dispatchTouchEvent(MotionEvent ev) {
++            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
++                downX = ev.getX();
++            }
++            return super.dispatchTouchEvent(ev);
++        }
++
++        @Override
++        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
++            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(56) + 1, MeasureSpec.EXACTLY));
++            // keep the count and the arrow right after the title, whatever its width
++            final int titleEnd = AndroidUtilities.dp(21) + titleView.getMeasuredWidth();
++            ((LayoutParams) countView.getLayoutParams()).leftMargin = titleEnd + AndroidUtilities.dp(10);
++            ((LayoutParams) arrowView.getLayoutParams()).leftMargin = titleEnd + AndroidUtilities.dp(10) + countView.getMeasuredWidth() + AndroidUtilities.dp(4);
++        }
++
++        @Override
++        protected void onDraw(Canvas canvas) {
++            final float x = getMeasuredWidth() - AndroidUtilities.dp(86);
++            canvas.drawLine(x, AndroidUtilities.dp(14), x, getMeasuredHeight() - AndroidUtilities.dp(14), Theme.dividerPaint);
++            canvas.drawLine(AndroidUtilities.dp(21), getMeasuredHeight() - 1, getMeasuredWidth(), getMeasuredHeight() - 1, Theme.dividerPaint);
++        }
++    }
++
++    /** Round "check" indicator: filled accent circle with a tick when on, outlined when off. */
++    private static class CheckMark extends View {
++        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
++        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
++        private final Path tick = new Path();
++        private boolean checked;
++
++        CheckMark(Context context) {
++            super(context);
++            stroke.setStyle(Paint.Style.STROKE);
++            stroke.setStrokeCap(Paint.Cap.ROUND);
++            stroke.setStrokeJoin(Paint.Join.ROUND);
++        }
++
++        void setChecked(boolean value) {
++            checked = value;
++            invalidate();
++        }
++
++        @Override
++        protected void onDraw(Canvas canvas) {
++            final float w = getWidth();
++            final float h = getHeight();
++            final float r = Math.min(w, h) / 2f - AndroidUtilities.dp(1);
++            if (checked) {
++                fill.setColor(Theme.getColor(Theme.key_featuredStickers_addButton));
++                canvas.drawCircle(w / 2f, h / 2f, r, fill);
++                stroke.setColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
++                stroke.setStrokeWidth(AndroidUtilities.dp(2));
++                tick.rewind();
++                tick.moveTo(w * 0.29f, h * 0.52f);
++                tick.lineTo(w * 0.44f, h * 0.67f);
++                tick.lineTo(w * 0.72f, h * 0.35f);
++                canvas.drawPath(tick, stroke);
++            } else {
++                stroke.setColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayIcon));
++                stroke.setStrokeWidth(AndroidUtilities.dp(2));
++                canvas.drawCircle(w / 2f, h / 2f, r, stroke);
++            }
++        }
++    }
++
++    private static class Md3ItemCell extends FrameLayout {
++        private final TextView textView;
++        private final CheckMark checkMark;
++        private boolean needDivider;
++
++        Md3ItemCell(Context context) {
++            super(context);
++            setWillNotDraw(false);
++            setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
++
++            checkMark = new CheckMark(context);
++            addView(checkMark, LayoutHelper.createFrame(26, 26, Gravity.LEFT | Gravity.CENTER_VERTICAL, 56, 0, 0, 0));
++
++            textView = new TextView(context);
++            textView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
++            textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
++            textView.setSingleLine(true);
++            textView.setEllipsize(TextUtils.TruncateAt.END);
++            textView.setGravity(Gravity.CENTER_VERTICAL);
++            addView(textView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL, 100, 0, 16, 0));
++        }
++
++        void set(String text, boolean checked, boolean divider, boolean masterOn) {
++            textView.setText(text);
++            checkMark.setChecked(checked);
++            needDivider = divider;
++            final float alpha = masterOn ? 1f : 0.45f;
++            textView.setAlpha(alpha);
++            checkMark.setAlpha(alpha);
++        }
++
++        @Override
++        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
++            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(52) + (needDivider ? 1 : 0), MeasureSpec.EXACTLY));
++        }
++
++        @Override
++        protected void onDraw(Canvas canvas) {
++            if (needDivider) {
++                canvas.drawLine(AndroidUtilities.dp(100), getMeasuredHeight() - 1, getMeasuredWidth(), getMeasuredHeight() - 1, Theme.dividerPaint);
++            }
++        }
++    }
++
++    // ---------------------------------------------------------------- adapter
++
+     private class ListAdapter extends RecyclerListView.SelectionAdapter {
+         private final Context context;
+ 
+@@ -169,6 +420,10 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+ 
+         @Override
+         public boolean isEnabled(RecyclerView.ViewHolder holder) {
++            int type = holder.getItemViewType();
++            if (type == VIEW_MD3_MASTER || type == VIEW_MD3_ITEM) {
++                return true;
++            }
+             int position = holder.getAdapterPosition();
+             return position == toggleDesignRow || position == menuOrderRow;
+         }
+@@ -189,6 +444,12 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+                     view = new TextCell(context);
+                     view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                     break;
++                case VIEW_MD3_MASTER:
++                    view = new Md3MasterCell(context);
++                    break;
++                case VIEW_MD3_ITEM:
++                    view = new Md3ItemCell(context);
++                    break;
+                 default:
+                     view = new TextInfoPrivacyCell(context);
+                     break;
+@@ -201,7 +462,15 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+             switch (holder.getItemViewType()) {
+                 case VIEW_HEADER:
+-                    ((HeaderCell) holder.itemView).setText(position == menuHeaderRow ? LocaleController.getString(R.string.CgMenuHeader) : "Дизайн");
++                    String title;
++                    if (position == menuHeaderRow) {
++                        title = LocaleController.getString(R.string.CgMenuHeader);
++                    } else if (position == md3HeaderRow) {
++                        title = LocaleController.getString(R.string.CgMd3);
++                    } else {
++                        title = "Дизайн";
++                    }
++                    ((HeaderCell) holder.itemView).setText(title);
+                     break;
+                 case VIEW_TEXT:
+                     ((TextCell) holder.itemView).setTextAndIcon(LocaleController.getString(R.string.CgMenuNavigation), R.drawable.msg_reorder, false);
+@@ -209,22 +478,50 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+                 case VIEW_CHECK:
+                     ((TextCheckCell) holder.itemView).setTextAndCheck("Старый дизайн", SharedSettings.oldDesign.get(), false);
+                     break;
+-                default:
+-                    ((TextInfoPrivacyCell) holder.itemView).setText(position == menuInfoRow ? LocaleController.getString(R.string.CgMenuNavigationInfo) : "Без нижней панели, с боковым меню.");
++                case VIEW_MD3_MASTER:
++                    ((Md3MasterCell) holder.itemView).set(LocaleController.getString(R.string.CgMd3), md3EnabledCount(), md3Expanded, SharedSettings.md3Enabled.get());
+                     break;
++                case VIEW_MD3_ITEM: {
++                    final boolean on = SharedSettings.md3Enabled.get();
++                    Md3ItemCell cell = (Md3ItemCell) holder.itemView;
++                    if (position == md3SliderRow) {
++                        cell.set(LocaleController.getString(R.string.CgMd3Slider), SharedSettings.md3Slider.get(), true, on);
++                    } else if (position == md3PlayerRow) {
++                        cell.set(LocaleController.getString(R.string.CgMd3Player), SharedSettings.md3Player.get(), true, on);
++                    } else {
++                        cell.set(LocaleController.getString(R.string.CgMd3Fab), SharedSettings.md3Fab.get(), false, on);
++                    }
++                    break;
++                }
++                default: {
++                    String text;
++                    if (position == menuInfoRow) {
++                        text = LocaleController.getString(R.string.CgMenuNavigationInfo);
++                    } else if (position == md3InfoRow) {
++                        text = LocaleController.getString(R.string.CgMd3Info);
++                    } else {
++                        text = "Без нижней панели, с боковым меню.";
++                    }
++                    ((TextInfoPrivacyCell) holder.itemView).setText(text);
++                    break;
++                }
+             }
+         }
+ 
+         @Override
+         public int getItemViewType(int position) {
+-            if (position == designHeaderRow || position == menuHeaderRow) {
++            if (position == designHeaderRow || position == menuHeaderRow || position == md3HeaderRow) {
+                 return VIEW_HEADER;
+             } else if (position == toggleDesignRow) {
+                 return VIEW_CHECK;
+             } else if (position == menuOrderRow) {
+                 return VIEW_TEXT;
++            } else if (position == md3MasterRow) {
++                return VIEW_MD3_MASTER;
++            } else if (md3Expanded && (position == md3SliderRow || position == md3PlayerRow || position == md3FabRow)) {
++                return VIEW_MD3_ITEM;
+             }
+             return VIEW_INFO;
+         }
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/utils/settings/SharedSettings.java b/TMessagesProj/src/main/java/org/telegram/utils/settings/SharedSettings.java
+index 8c465fe..5503235 100644
+--- a/TMessagesProj/src/main/java/org/telegram/utils/settings/SharedSettings.java
++++ b/TMessagesProj/src/main/java/org/telegram/utils/settings/SharedSettings.java
+@@ -43,6 +43,21 @@ public final class SharedSettings {
+     public static final StringSetting drawerItems =
+             StringSetting.of("drawer_items", null);
+ 
++    // Material Design 3: master switch + individual parts
++    public static final BooleanSetting md3Enabled =
++            BooleanSetting.of("md3_enabled", true);
++    public static final BooleanSetting md3Slider =
++            BooleanSetting.of("md3_slider", true);
++    public static final BooleanSetting md3Player =
++            BooleanSetting.of("md3_player", true);
++    public static final BooleanSetting md3Fab =
++            BooleanSetting.of("md3_fab", true);
++
++    /** true if the given Material 3 part is on (master switch AND the part itself). */
++    public static boolean md3(BooleanSetting part) {
++        return md3Enabled.get() && part.get();
++    }
++
+     private SharedSettings() {
+     }
+ }
+diff --git a/TMessagesProj/src/main/res/values-ru/strings.xml b/TMessagesProj/src/main/res/values-ru/strings.xml
+index ae0664a..6862711 100644
+--- a/TMessagesProj/src/main/res/values-ru/strings.xml
++++ b/TMessagesProj/src/main/res/values-ru/strings.xml
+@@ -283,4 +283,9 @@
+     <string name="CgUpdateDownload">Скачать</string>
+     <string name="CgUpdateInstall">Установить</string>
+     <string name="CgUpdateRetry">Повторить</string>
++    <string name="CgMd3">Material Design 3</string>
++    <string name="CgMd3Slider">Стиль слайдера</string>
++    <string name="CgMd3Player">Плеер</string>
++    <string name="CgMd3Fab">Плавающая кнопка</string>
++    <string name="CgMd3Info">Часть изменений применяется после перезапуска приложения.</string>
+ </resources>
+\ No newline at end of file
+diff --git a/TMessagesProj/src/main/res/values/strings.xml b/TMessagesProj/src/main/res/values/strings.xml
+index a9de1cd..618f6b8 100644
+--- a/TMessagesProj/src/main/res/values/strings.xml
++++ b/TMessagesProj/src/main/res/values/strings.xml
+@@ -11649,4 +11649,9 @@
+     <string name="CgUpdateDownload">Download</string>
+     <string name="CgUpdateInstall">Install</string>
+     <string name="CgUpdateRetry">Retry</string>
++    <string name="CgMd3">Material Design 3</string>
++    <string name="CgMd3Slider">Slider style</string>
++    <string name="CgMd3Player">Player</string>
++    <string name="CgMd3Fab">Floating button</string>
++    <string name="CgMd3Info">Part of the changes applies after restarting the app.</string>
+ </resources>

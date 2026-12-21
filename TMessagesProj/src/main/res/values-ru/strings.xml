@@ -301,4 +301,7 @@
     <string name="CgMegatronUnlocked">Режим «Мегатрон» разблокирован! Новая иконка: Внешний вид → Иконка приложения.</string>
     <string name="CgMegatronAlready">Мегатрон уже у вас. Загляните в настройки иконки.</string>
     <string name="CgMegatronLeft">Почти… (%1$d)</string>
+    <string name="CgBrowser">Браузер</string>
+    <string name="CgDns">Comss DNS (DNS-over-HTTPS)</string>
+    <string name="CgDnsInfo">Адреса сайтов во встроенном браузере и мини-приложениях определяются через зашифрованный DNS-сервер Comss: https://comss.one. Если сервер не отвечает, используется обычный DNS.</string>
 </resources>

@@ -1,0 +1,123 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java
+index bb035d9..4ab689c 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java
+@@ -65,6 +65,7 @@ public class CookiegramSettingsActivity extends BaseFragment {
+ 
+     // deep link (t.me/cookiesettings?design/...) that belongs to a sub page: opened once the hub is on screen
+     private String pendingKey;
++    private boolean pendingChats;
+ 
+     public CookiegramSettingsActivity() {
+         this(null);
+@@ -73,8 +74,12 @@ public class CookiegramSettingsActivity extends BaseFragment {
+     public CookiegramSettingsActivity(String highlightKey) {
+         if (highlightKey != null) {
+             String key = highlightKey.toLowerCase(Locale.ROOT);
+-            if (key.startsWith("design") || key.startsWith("menu")) {
+-                pendingKey = highlightKey;
++            if (key.startsWith("design") || key.startsWith("menu") || key.startsWith("md3") || key.equals("appearance")) {
++                pendingKey = key;
++                pendingChats = false;
++            } else if (key.startsWith("chats")) {
++                pendingKey = key;
++                pendingChats = true;
+             }
+         }
+     }
+@@ -139,7 +144,11 @@ public class CookiegramSettingsActivity extends BaseFragment {
+         if (isOpen && !backward && pendingKey != null) {
+             String key = pendingKey;
+             pendingKey = null;
+-            presentFragment(new CookiegramAppearanceActivity(key));
++            if (pendingChats) {
++                presentFragment(new CookiegramChatsActivity(key));
++            } else {
++                presentFragment(new CookiegramAppearanceActivity(key.equals("appearance") ? null : key));
++            }
+         }
+     }
+ 
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/CookiegramChatsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/CookiegramChatsActivity.java
+index 46c0358..b1ba2b5 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/CookiegramChatsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/CookiegramChatsActivity.java
+@@ -1,13 +1,19 @@
+ package org.telegram.ui;
+ 
++import android.animation.Animator;
++import android.animation.AnimatorListenerAdapter;
++import android.animation.ArgbEvaluator;
++import android.animation.ValueAnimator;
+ import android.content.Context;
+ import android.view.View;
+ import android.view.ViewGroup;
+ import android.widget.FrameLayout;
+ 
++import androidx.core.graphics.ColorUtils;
+ import androidx.recyclerview.widget.LinearLayoutManager;
+ import androidx.recyclerview.widget.RecyclerView;
+ 
++import org.telegram.messenger.AndroidUtilities;
+ import org.telegram.messenger.LocaleController;
+ import org.telegram.messenger.R;
+ import org.telegram.ui.ActionBar.ActionBar;
+@@ -25,6 +31,46 @@ public class CookiegramChatsActivity extends BaseFragment {
+ 
+     private RecyclerListView listView;
+     private ListAdapter adapter;
++    private final String highlightKey;
++
++    public CookiegramChatsActivity() {
++        this(null);
++    }
++
++    public CookiegramChatsActivity(String highlightKey) {
++        this.highlightKey = highlightKey;
++    }
++
++    // New setting: add a row and a case here (link: t.me/cookiesettings?chats/<name>)
++    private int rowForKey(String key) {
++        if ("chats/calc".equals(key)) {
++            return ROW_CALC;
++        }
++        return -1;
++    }
++
++    private void flashRow(int position) {
++        if (listView == null) {
++            return;
++        }
++        RecyclerView.ViewHolder holder = listView.findViewHolderForAdapterPosition(position);
++        if (holder == null) {
++            return;
++        }
++        final View view = holder.itemView;
++        final int base = Theme.getColor(Theme.key_windowBackgroundWhite);
++        final int accent = ColorUtils.blendARGB(base, Theme.getColor(Theme.key_windowBackgroundWhiteBlueHeader), 0.25f);
++        ValueAnimator animator = ValueAnimator.ofObject(new ArgbEvaluator(), base, accent, base, accent, base);
++        animator.setDuration(1600);
++        animator.addUpdateListener(a -> view.setBackgroundColor((int) a.getAnimatedValue()));
++        animator.addListener(new AnimatorListenerAdapter() {
++            @Override
++            public void onAnimationEnd(Animator animation) {
++                view.setBackgroundColor(base);
++            }
++        });
++        animator.start();
++    }
+ 
+     // rows: 0 = calculator switch, 1 = its description
+     private static final int ROW_CALC = 0, ROW_CALC_INFO = 1;
+@@ -60,6 +106,11 @@ public class CookiegramChatsActivity extends BaseFragment {
+                 ((TextCheckCell) view).setChecked(value);
+             }
+         });
++
++        final int target = rowForKey(highlightKey);
++        if (target >= 0) {
++            AndroidUtilities.runOnUIThread(() -> flashRow(target), 400);
++        }
+         return fragmentView;
+     }
+ 

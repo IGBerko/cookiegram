@@ -381,8 +381,8 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
         }
         actionBar.setAllowOverlayTitle(false);
         ActionBarMenu menu = actionBar.createMenu();
-        ActionBarMenuItem refreshItem = menu.addItem(MENU_REFRESH, R.drawable.msg_retry);
-        refreshItem.setContentDescription("Обновить");
+        ActionBarMenuItem refreshItem = menu.addItem(MENU_REFRESH, LocaleController.getString(R.string.CgRefresh));
+        refreshItem.setContentDescription(LocaleController.getString(R.string.CgRefresh));
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {

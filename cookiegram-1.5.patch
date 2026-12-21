@@ -1,0 +1,860 @@
+diff --git a/TMessagesProj/src/main/AndroidManifest.xml b/TMessagesProj/src/main/AndroidManifest.xml
+index 1f7713b..252c658 100644
+--- a/TMessagesProj/src/main/AndroidManifest.xml
++++ b/TMessagesProj/src/main/AndroidManifest.xml
+@@ -236,6 +236,21 @@
+             </intent-filter>
+             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+         </activity-alias>
++        <activity-alias
++            android:enabled="false"
++            android:name="org.telegram.messenger.MegatronIcon"
++            android:targetActivity="org.telegram.ui.LaunchActivity"
++            android:icon="@mipmap/icon_megatron_launcher"
++            android:roundIcon="@mipmap/icon_megatron_launcher_round"
++            android:exported="true">
++
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LAUNCHER" />
++                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
++            </intent-filter>
++            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
++        </activity-alias>
+ 
+         <activity
+             android:name="org.telegram.ui.LaunchActivity"
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java
+index 5d554fc..bb035d9 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java
+@@ -20,6 +20,7 @@ import androidx.recyclerview.widget.RecyclerView;
+ 
+ import org.telegram.messenger.AndroidUtilities;
+ import org.telegram.messenger.BuildVars;
++import org.telegram.messenger.CookiegramVersion;
+ import org.telegram.messenger.LocaleController;
+ import org.telegram.messenger.R;
+ import org.telegram.messenger.browser.Browser;
+@@ -30,8 +31,10 @@ import org.telegram.ui.ActionBar.ActionBar;
+ import org.telegram.ui.Cells.HeaderCell;
+ import org.telegram.ui.Cells.ShadowSectionCell;
+ import org.telegram.ui.Cells.TextCell;
++import org.telegram.ui.Components.BulletinFactory;
+ import org.telegram.ui.Components.LayoutHelper;
+ import org.telegram.ui.Components.RecyclerListView;
++import org.telegram.utils.settings.SharedSettings;
+ 
+ import java.util.Locale;
+ 
+@@ -53,6 +56,7 @@ public class CookiegramSettingsActivity extends BaseFragment {
+     private int profileShadowRow;
+     private int categoriesHeaderRow;
+     private int appearanceRow;
++    private int chatsRow;
+     private int categoriesShadowRow;
+     private int linksHeaderRow;
+     private int channelRow;
+@@ -82,6 +86,7 @@ public class CookiegramSettingsActivity extends BaseFragment {
+         profileShadowRow = rowCount++;
+         categoriesHeaderRow = rowCount++;
+         appearanceRow = rowCount++;
++        chatsRow = rowCount++;
+         categoriesShadowRow = rowCount++;
+         linksHeaderRow = rowCount++;
+         channelRow = rowCount++;
+@@ -117,6 +122,8 @@ public class CookiegramSettingsActivity extends BaseFragment {
+         listView.setOnItemClickListener((view, position) -> {
+             if (position == appearanceRow) {
+                 presentFragment(new CookiegramAppearanceActivity());
++            } else if (position == chatsRow) {
++                presentFragment(new CookiegramChatsActivity());
+             } else if (position == channelRow) {
+                 Browser.openUrl(context, CHANNEL_URL);
+             } else if (position == chatRow) {
+@@ -136,6 +143,30 @@ public class CookiegramSettingsActivity extends BaseFragment {
+         }
+     }
+ 
++    private int versionTaps;
++    private long lastVersionTap;
++
++    // easter egg: 7 quick taps on the version unlock the "Megatron" icon
++    private void onVersionTap() {
++        final long now = System.currentTimeMillis();
++        versionTaps = (now - lastVersionTap > 1500) ? 1 : versionTaps + 1;
++        lastVersionTap = now;
++        if (SharedSettings.megatronUnlocked.get()) {
++            if (versionTaps == 3) {
++                BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, LocaleController.getString(R.string.CgMegatronAlready)).show();
++            }
++            return;
++        }
++        final int left = 7 - versionTaps;
++        if (left <= 0) {
++            SharedSettings.megatronUnlocked.set(true);
++            versionTaps = 0;
++            BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, LocaleController.getString(R.string.CgMegatronUnlocked)).show();
++        } else if (versionTaps >= 4) {
++            BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, LocaleController.formatString("CgMegatronLeft", R.string.CgMegatronLeft, left)).show();
++        }
++    }
++
+     private static String getVersionText(Context context) {
+         try {
+             PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+@@ -148,7 +179,7 @@ public class CookiegramSettingsActivity extends BaseFragment {
+ 
+     private static class ProfileView extends LinearLayout {
+ 
+-        ProfileView(Context context) {
++        ProfileView(Context context, Runnable onVersionClick) {
+             super(context);
+             setOrientation(VERTICAL);
+             setGravity(Gravity.CENTER_HORIZONTAL);
+@@ -177,7 +208,8 @@ public class CookiegramSettingsActivity extends BaseFragment {
+             addView(name, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 12, 0, 0));
+ 
+             TextView version = new TextView(context);
+-            version.setText(getVersionText(context));
++            version.setText(CookiegramVersion.full());
++            version.setOnClickListener(v -> onVersionClick.run());
+             version.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2));
+             version.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+             version.setGravity(Gravity.CENTER);
+@@ -201,7 +233,7 @@ public class CookiegramSettingsActivity extends BaseFragment {
+         @Override
+         public boolean isEnabled(RecyclerView.ViewHolder holder) {
+             int position = holder.getAdapterPosition();
+-            return position == appearanceRow || position == channelRow || position == chatRow;
++            return position == appearanceRow || position == chatsRow || position == channelRow || position == chatRow;
+         }
+ 
+         @Override
+@@ -221,7 +253,7 @@ public class CookiegramSettingsActivity extends BaseFragment {
+             View view;
+             switch (viewType) {
+                 case VIEW_PROFILE:
+-                    view = new ProfileView(context);
++                    view = new ProfileView(context, CookiegramSettingsActivity.this::onVersionTap);
+                     break;
+                 case VIEW_HEADER:
+                     view = new HeaderCell(context);
+@@ -248,7 +280,9 @@ public class CookiegramSettingsActivity extends BaseFragment {
+                 case VIEW_TEXT: {
+                     TextCell cell = (TextCell) holder.itemView;
+                     if (position == appearanceRow) {
+-                        cell.setTextAndIcon(LocaleController.getString(R.string.CgAppearance), R.drawable.msg_theme, false);
++                        cell.setTextAndIcon(LocaleController.getString(R.string.CgAppearance), R.drawable.msg_theme, true);
++                    } else if (position == chatsRow) {
++                        cell.setTextAndIcon(LocaleController.getString(R.string.CgChats), R.drawable.msg_msgbubble, false);
+                     } else if (position == channelRow) {
+                         cell.setTextAndValueAndIcon(LocaleController.getString(R.string.CgLinkChannel), CHANNEL_HANDLE, R.drawable.msg_channel, true);
+                     } else if (position == chatRow) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramUpdater.java b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramUpdater.java
+index c81c4f3..245da4f 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramUpdater.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramUpdater.java
+@@ -138,7 +138,7 @@ public class CookiegramUpdater {
+             String link = o.optString("link", "").trim();
+             String text = o.optString("changelog", "").trim();
+             String dismissed = prefs().getString("dismissed", "");
+-            if (!version.isEmpty() && !link.isEmpty() && isNewer(version, BuildVars.BUILD_VERSION_STRING) && !version.equals(dismissed)) {
++            if (!version.isEmpty() && !link.isEmpty() && isNewer(version, CookiegramVersion.NAME) && !version.equals(dismissed)) {
+                 next = new Update(version, link, text);
+             }
+         } catch (Throwable e) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramVersion.java b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramVersion.java
+new file mode 100644
+index 0000000..de14e36
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramVersion.java
+@@ -0,0 +1,15 @@
++package org.telegram.messenger;
++
++/** Cookiegram's own version and the Telegram version it is based on. */
++public final class CookiegramVersion {
++    public static final String NAME = "1.5";
++    public static final String TELEGRAM = "13.1.1";
++
++    private CookiegramVersion() {
++    }
++
++    /** "1.5 (13.1.1)" */
++    public static String full() {
++        return NAME + " (" + TELEGRAM + ")";
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java
+index 16a3823..c1b26b6 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java
+@@ -6058,6 +6058,7 @@ public class ChatActivityEnterView extends FrameLayout implements
+             }
+         });
+         messageEditText.addTextChangedListener(new EditTextSuggestionsFix());
++        messageEditText.addTextChangedListener(new CookiegramCalculator(messageEditText));
+         messageEditText.setEnabled(messageEditTextEnabled);
+         if (messageEditTextWatchers != null) {
+             for (TextWatcher textWatcher : messageEditTextWatchers) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/CookiegramCalculator.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/CookiegramCalculator.java
+new file mode 100644
+index 0000000..d2bf943
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/CookiegramCalculator.java
+@@ -0,0 +1,187 @@
++package org.telegram.ui.Components;
++
++import android.text.Editable;
++import android.text.TextWatcher;
++import android.widget.EditText;
++
++import org.telegram.utils.settings.SharedSettings;
++
++import java.math.BigDecimal;
++import java.math.MathContext;
++
++/**
++ * Type an expression and "=" in the message field and the result is appended: "128*8=" becomes "128*8=1024".
++ * Supports + - * / x ^ %, brackets and decimals. Only reacts when the "=" is typed, so the result can be deleted.
++ */
++public class CookiegramCalculator implements TextWatcher {
++
++    private final EditText editText;
++    private boolean busy;
++    private boolean typedEquals;
++
++    public CookiegramCalculator(EditText editText) {
++        this.editText = editText;
++    }
++
++    @Override
++    public void beforeTextChanged(CharSequence s, int start, int count, int after) {
++    }
++
++    @Override
++    public void onTextChanged(CharSequence s, int start, int before, int count) {
++        typedEquals = !busy && before == 0 && count == 1 && start == s.length() - 1 && s.charAt(start) == '=';
++    }
++
++    @Override
++    public void afterTextChanged(Editable s) {
++        if (busy || !typedEquals || !SharedSettings.calcInInput.get()) {
++            return;
++        }
++        typedEquals = false;
++        final int length = s.length();
++        if (length < 3 || editText.getSelectionStart() != length) {
++            return;
++        }
++        int start = length - 1;
++        while (start > 0 && isExpressionChar(s.charAt(start - 1))) {
++            start--;
++        }
++        final String result = evaluate(s.subSequence(start, length - 1).toString());
++        if (result == null) {
++            return;
++        }
++        busy = true;
++        try {
++            s.append(result);
++        } finally {
++            busy = false;
++        }
++    }
++
++    private static boolean isExpressionChar(char c) {
++        return (c >= '0' && c <= '9') || c == ' ' || c == '+' || c == '-' || c == '*' || c == '/' || c == '\u00d7' || c == '\u00f7'
++                || c == '^' || c == '%' || c == '(' || c == ')' || c == '.' || c == ',';
++    }
++
++    /** @return the formatted result or null if the text is not a valid expression */
++    public static String evaluate(String expression) {
++        String e = expression.replace('\u00d7', '*').replace('\u00f7', '/').replace(',', '.').replace(" ", "");
++        boolean hasDigit = false;
++        boolean hasOperator = false;
++        for (int i = 0; i < e.length(); i++) {
++            final char c = e.charAt(i);
++            if (c >= '0' && c <= '9') {
++                hasDigit = true;
++            } else if (i > 0 && (c == '+' || c == '-' || c == '*' || c == '/' || c == '^' || c == '%')) {
++                hasOperator = true;
++            }
++        }
++        if (!hasDigit || !hasOperator) {
++            return null;
++        }
++        try {
++            Parser parser = new Parser(e);
++            double value = parser.parseExpression();
++            if (!parser.atEnd() || Double.isNaN(value) || Double.isInfinite(value)) {
++                return null;
++            }
++            return format(value);
++        } catch (RuntimeException ex) {
++            return null;
++        }
++    }
++
++    private static String format(double value) {
++        if (Math.abs(value) >= 1e15) {
++            return String.valueOf(value);
++        }
++        BigDecimal decimal = new BigDecimal(value).round(new MathContext(12)).stripTrailingZeros();
++        return decimal.toPlainString();
++    }
++
++    private static class Parser {
++        private final String text;
++        private int pos;
++
++        Parser(String text) {
++            this.text = text;
++        }
++
++        boolean atEnd() {
++            return pos >= text.length();
++        }
++
++        private char peek() {
++            return pos < text.length() ? text.charAt(pos) : '\0';
++        }
++
++        double parseExpression() {
++            double value = parseTerm();
++            while (peek() == '+' || peek() == '-') {
++                final char op = text.charAt(pos++);
++                final double right = parseTerm();
++                value = op == '+' ? value + right : value - right;
++            }
++            return value;
++        }
++
++        private double parseTerm() {
++            double value = parsePower();
++            while (peek() == '*' || peek() == '/') {
++                final char op = text.charAt(pos++);
++                final double right = parsePower();
++                if (op == '/' && right == 0) {
++                    throw new ArithmeticException("division by zero");
++                }
++                value = op == '*' ? value * right : value / right;
++            }
++            return value;
++        }
++
++        private double parsePower() {
++            final double base = parseUnary();
++            if (peek() == '^') {
++                pos++;
++                return Math.pow(base, parsePower());
++            }
++            return base;
++        }
++
++        private double parseUnary() {
++            if (peek() == '-') {
++                pos++;
++                return -parseUnary();
++            }
++            if (peek() == '+') {
++                pos++;
++                return parseUnary();
++            }
++            double value = parsePrimary();
++            while (peek() == '%') {
++                pos++;
++                value = value / 100.0;
++            }
++            return value;
++        }
++
++        private double parsePrimary() {
++            if (peek() == '(') {
++                pos++;
++                final double value = parseExpression();
++                if (peek() != ')') {
++                    throw new IllegalArgumentException("missing )");
++                }
++                pos++;
++                return value;
++            }
++            final int start = pos;
++            while ((peek() >= '0' && peek() <= '9') || peek() == '.') {
++                pos++;
++            }
++            if (start == pos) {
++                throw new IllegalArgumentException("number expected");
++            }
++            return Double.parseDouble(text.substring(start, pos));
++        }
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/Switch.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/Switch.java
+index f157911..5eeb33d 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/Switch.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/Switch.java
+@@ -32,7 +32,9 @@ import android.view.accessibility.AccessibilityNodeInfo;
+ 
+ import androidx.annotation.Keep;
+ 
++import androidx.core.graphics.ColorUtils;
+ import org.telegram.messenger.AndroidUtilities;
++import org.telegram.utils.settings.SharedSettings;
+ import org.telegram.ui.ActionBar.Theme;
+ import org.telegram.ui.Cells.BaseCell;
+ 
+@@ -371,11 +373,65 @@ public class Switch extends View {
+         invalidate();
+     }
+ 
++    private final boolean md3 = SharedSettings.md3(SharedSettings.md3Switches);
++    private final Paint md3Paint = new Paint(Paint.ANTI_ALIAS_FLAG);
++
++    /** Material 3 look inside the usual 37x20dp bounds: outlined pill, small thumb when off, bigger thumb with a tick when on. */
++    private void drawMd3(Canvas canvas) {
++        final int width = getMeasuredWidth();
++        final int height = getMeasuredHeight();
++        final float trackW = AndroidUtilities.dpf2(36);
++        final float trackH = AndroidUtilities.dpf2(20);
++        final float left = (width - trackW) / 2f;
++        final float top = (height - trackH) / 2f;
++        final float p = progress;
++        final int trackOff = processColor(Theme.getColor(trackColorKey, resourcesProvider));
++        final int trackOn = processColor(Theme.getColor(trackCheckedColorKey, resourcesProvider));
++        final int thumbOn = processColor(Theme.getColor(thumbCheckedColorKey, resourcesProvider));
++
++        md3Paint.setStyle(Paint.Style.FILL);
++        md3Paint.setColor(ColorUtils.setAlphaComponent(trackOn, (int) (Color.alpha(trackOn) * p)));
++        rectF.set(left, top, left + trackW, top + trackH);
++        canvas.drawRoundRect(rectF, trackH / 2f, trackH / 2f, md3Paint);
++
++        md3Paint.setStyle(Paint.Style.STROKE);
++        md3Paint.setStrokeWidth(AndroidUtilities.dpf2(2));
++        md3Paint.setColor(ColorUtils.blendARGB(trackOff, trackOn, p));
++        rectF.inset(AndroidUtilities.dpf2(1), AndroidUtilities.dpf2(1));
++        canvas.drawRoundRect(rectF, trackH / 2f, trackH / 2f, md3Paint);
++
++        final float radius = AndroidUtilities.dpf2(5.5f) + AndroidUtilities.dpf2(2.5f) * p;
++        final float tx = left + AndroidUtilities.dpf2(10) + (trackW - AndroidUtilities.dpf2(20)) * p;
++        final float ty = height / 2f;
++        md3Paint.setStyle(Paint.Style.FILL);
++        md3Paint.setColor(ColorUtils.blendARGB(trackOff, thumbOn, p));
++        canvas.drawCircle(tx, ty, radius, md3Paint);
++
++        if (p > 0.4f) {
++            final float k = (p - 0.4f) / 0.6f;
++            md3Paint.setStyle(Paint.Style.STROKE);
++            md3Paint.setStrokeCap(Paint.Cap.ROUND);
++            md3Paint.setStrokeWidth(AndroidUtilities.dpf2(1.6f));
++            md3Paint.setColor(ColorUtils.setAlphaComponent(trackOn, (int) (255 * k)));
++            canvas.drawLine(tx - AndroidUtilities.dpf2(2.6f), ty + AndroidUtilities.dpf2(0.3f), tx - AndroidUtilities.dpf2(0.8f), ty + AndroidUtilities.dpf2(2.1f), md3Paint);
++            canvas.drawLine(tx - AndroidUtilities.dpf2(0.8f), ty + AndroidUtilities.dpf2(2.1f), tx + AndroidUtilities.dpf2(2.8f), ty - AndroidUtilities.dpf2(1.8f), md3Paint);
++            md3Paint.setStyle(Paint.Style.FILL);
++        }
++        if (rippleDrawable != null) {
++            rippleDrawable.setBounds((int) tx - AndroidUtilities.dp(18), (int) ty - AndroidUtilities.dp(18), (int) tx + AndroidUtilities.dp(18), (int) ty + AndroidUtilities.dp(18));
++            rippleDrawable.draw(canvas);
++        }
++    }
++
+     @Override
+     protected void onDraw(Canvas canvas) {
+         if (getVisibility() != VISIBLE) {
+             return;
+         }
++        if (md3) {
++            drawMd3(canvas);
++            return;
++        }
+ 
+         int width = AndroidUtilities.dp(31);
+         int thumb = AndroidUtilities.dp(20);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/CookiegramAppearanceActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/CookiegramAppearanceActivity.java
+index 9004c37..5445a62 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/CookiegramAppearanceActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/CookiegramAppearanceActivity.java
+@@ -44,7 +44,7 @@ import java.util.Locale;
+ public class CookiegramAppearanceActivity extends BaseFragment {
+ 
+     private static final int VIEW_HEADER = 0, VIEW_CHECK = 1, VIEW_INFO = 2, VIEW_TEXT = 3, VIEW_MD3_MASTER = 4, VIEW_MD3_ITEM = 5;
+-    private static final int MD3_ITEMS = 3;
++    private static final int MD3_ITEMS = 4;
+ 
+     private RecyclerListView listView;
+     private LinearLayoutManager layoutManager;
+@@ -61,6 +61,7 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+     private int md3HeaderRow;
+     private int md3MasterRow;
+     private int md3SliderRow;
++    private int md3SwitchRow;
+     private int md3PlayerRow;
+     private int md3FabRow;
+     private int md3InfoRow;
+@@ -90,10 +91,11 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+         md3MasterRow = rowCount++;
+         if (md3Expanded) {
+             md3SliderRow = rowCount++;
++            md3SwitchRow = rowCount++;
+             md3PlayerRow = rowCount++;
+             md3FabRow = rowCount++;
+         } else {
+-            md3SliderRow = md3PlayerRow = md3FabRow = -1;
++            md3SliderRow = md3SwitchRow = md3PlayerRow = md3FabRow = -1;
+         }
+         md3InfoRow = rowCount++;
+     }
+@@ -124,6 +126,8 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+                 return md3HeaderRow;
+             case "md3/slider":
+                 return md3SliderRow;
++            case "md3/switch":
++                return md3SwitchRow;
+             case "md3/player":
+                 return md3PlayerRow;
+             case "md3/fab":
+@@ -182,6 +186,8 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+                 }
+             } else if (position == md3SliderRow) {
+                 toggleMd3Part(SharedSettings.md3Slider, position);
++            } else if (position == md3SwitchRow) {
++                toggleMd3Part(SharedSettings.md3Switches, position);
+             } else if (position == md3PlayerRow) {
+                 toggleMd3Part(SharedSettings.md3Player, position);
+             } else if (position == md3FabRow) {
+@@ -224,6 +230,9 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+         if (SharedSettings.md3Slider.get()) {
+             count++;
+         }
++        if (SharedSettings.md3Switches.get()) {
++            count++;
++        }
+         if (SharedSettings.md3Player.get()) {
+             count++;
+         }
+@@ -504,6 +513,8 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+                     Md3ItemCell cell = (Md3ItemCell) holder.itemView;
+                     if (position == md3SliderRow) {
+                         cell.set(LocaleController.getString(R.string.CgMd3Slider), SharedSettings.md3Slider.get(), true, on);
++                    } else if (position == md3SwitchRow) {
++                        cell.set(LocaleController.getString(R.string.CgMd3Switch), SharedSettings.md3Switches.get(), true, on);
+                     } else if (position == md3PlayerRow) {
+                         cell.set(LocaleController.getString(R.string.CgMd3Player), SharedSettings.md3Player.get(), true, on);
+                     } else {
+@@ -536,7 +547,7 @@ public class CookiegramAppearanceActivity extends BaseFragment {
+                 return VIEW_TEXT;
+             } else if (position == md3MasterRow) {
+                 return VIEW_MD3_MASTER;
+-            } else if (md3Expanded && (position == md3SliderRow || position == md3PlayerRow || position == md3FabRow)) {
++            } else if (md3Expanded && (position == md3SliderRow || position == md3SwitchRow || position == md3PlayerRow || position == md3FabRow)) {
+                 return VIEW_MD3_ITEM;
+             }
+             return VIEW_INFO;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/CookiegramChatsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/CookiegramChatsActivity.java
+new file mode 100644
+index 0000000..46c0358
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/CookiegramChatsActivity.java
+@@ -0,0 +1,110 @@
++package org.telegram.ui;
++
++import android.content.Context;
++import android.view.View;
++import android.view.ViewGroup;
++import android.widget.FrameLayout;
++
++import androidx.recyclerview.widget.LinearLayoutManager;
++import androidx.recyclerview.widget.RecyclerView;
++
++import org.telegram.messenger.LocaleController;
++import org.telegram.messenger.R;
++import org.telegram.ui.ActionBar.ActionBar;
++import org.telegram.ui.ActionBar.BackDrawable;
++import org.telegram.ui.ActionBar.BaseFragment;
++import org.telegram.ui.ActionBar.Theme;
++import org.telegram.ui.Cells.TextCheckCell;
++import org.telegram.ui.Cells.TextInfoPrivacyCell;
++import org.telegram.ui.Components.LayoutHelper;
++import org.telegram.ui.Components.RecyclerListView;
++import org.telegram.utils.settings.SharedSettings;
++
++/** Cookiegram settings: chats. */
++public class CookiegramChatsActivity extends BaseFragment {
++
++    private RecyclerListView listView;
++    private ListAdapter adapter;
++
++    // rows: 0 = calculator switch, 1 = its description
++    private static final int ROW_CALC = 0, ROW_CALC_INFO = 1;
++
++    @Override
++    public View createView(Context context) {
++        actionBar.setBackButtonDrawable(new BackDrawable(false));
++        actionBar.setAllowOverlayTitle(true);
++        actionBar.setTitle(LocaleController.getString(R.string.CgChats));
++        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
++            @Override
++            public void onItemClick(int id) {
++                if (id == -1) {
++                    finishFragment();
++                }
++            }
++        });
++
++        fragmentView = new FrameLayout(context);
++        fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
++        FrameLayout frameLayout = (FrameLayout) fragmentView;
++
++        listView = new RecyclerListView(context);
++        listView.setVerticalScrollBarEnabled(false);
++        listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
++        listView.setAdapter(adapter = new ListAdapter(context));
++        actionBar.setAdaptiveBackground(listView);
++        frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
++
++        listView.setOnItemClickListener((view, position) -> {
++            if (position == ROW_CALC) {
++                boolean value = SharedSettings.calcInInput.toggle();
++                ((TextCheckCell) view).setChecked(value);
++            }
++        });
++        return fragmentView;
++    }
++
++    private class ListAdapter extends RecyclerListView.SelectionAdapter {
++        private final Context context;
++
++        ListAdapter(Context context) {
++            this.context = context;
++        }
++
++        @Override
++        public int getItemCount() {
++            return 2;
++        }
++
++        @Override
++        public boolean isEnabled(RecyclerView.ViewHolder holder) {
++            return holder.getAdapterPosition() == ROW_CALC;
++        }
++
++        @Override
++        public int getItemViewType(int position) {
++            return position == ROW_CALC ? 0 : 1;
++        }
++
++        @Override
++        public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
++            View view;
++            if (viewType == 0) {
++                view = new TextCheckCell(context);
++                view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
++            } else {
++                view = new TextInfoPrivacyCell(context);
++            }
++            view.setLayoutParams(new RecyclerView.LayoutParams(RecyclerView.LayoutParams.MATCH_PARENT, RecyclerView.LayoutParams.WRAP_CONTENT));
++            return new RecyclerListView.Holder(view);
++        }
++
++        @Override
++        public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
++            if (position == ROW_CALC) {
++                ((TextCheckCell) holder.itemView).setTextAndCheck(LocaleController.getString(R.string.CgCalc), SharedSettings.calcInInput.get(), false);
++            } else {
++                ((TextInfoPrivacyCell) holder.itemView).setText(LocaleController.getString(R.string.CgCalcInfo));
++            }
++        }
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/CookiegramIconsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/CookiegramIconsActivity.java
+index 3424e3e..8aec730 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/CookiegramIconsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/CookiegramIconsActivity.java
+@@ -28,21 +28,32 @@ import org.telegram.ui.ActionBar.Theme;
+ import org.telegram.ui.Cells.TextInfoPrivacyCell;
+ import org.telegram.ui.Components.LayoutHelper;
+ import org.telegram.ui.Components.RecyclerListView;
++import org.telegram.utils.settings.SharedSettings;
+ 
+ /** Choose the launcher icon: Cookiegram / Cookie / Plane. */
+ public class CookiegramIconsActivity extends BaseFragment {
+ 
+-    private static final LauncherIconController.LauncherIcon[] ICONS = {
+-            LauncherIconController.LauncherIcon.DEFAULT,
+-            LauncherIconController.LauncherIcon.COOKIE,
+-            LauncherIconController.LauncherIcon.PLANE
+-    };
++    private static LauncherIconController.LauncherIcon[] icons() {
++        if (SharedSettings.megatronUnlocked.get()) {
++            return new LauncherIconController.LauncherIcon[]{
++                    LauncherIconController.LauncherIcon.DEFAULT,
++                    LauncherIconController.LauncherIcon.COOKIE,
++                    LauncherIconController.LauncherIcon.PLANE,
++                    LauncherIconController.LauncherIcon.MEGATRON
++            };
++        }
++        return new LauncherIconController.LauncherIcon[]{
++                LauncherIconController.LauncherIcon.DEFAULT,
++                LauncherIconController.LauncherIcon.COOKIE,
++                LauncherIconController.LauncherIcon.PLANE
++        };
++    }
+ 
+     private RecyclerListView listView;
+     private ListAdapter adapter;
+ 
+     public static String currentIconTitle() {
+-        for (LauncherIconController.LauncherIcon icon : ICONS) {
++        for (LauncherIconController.LauncherIcon icon : icons()) {
+             if (LauncherIconController.isEnabled(icon)) {
+                 return titleOf(icon);
+             }
+@@ -56,6 +67,8 @@ public class CookiegramIconsActivity extends BaseFragment {
+                 return LocaleController.getString(R.string.CgIconCookie);
+             case PLANE:
+                 return LocaleController.getString(R.string.CgIconPlane);
++            case MEGATRON:
++                return LocaleController.getString(R.string.CgIconMegatron);
+             default:
+                 return LocaleController.getString(R.string.CgIconDefault);
+         }
+@@ -87,9 +100,9 @@ public class CookiegramIconsActivity extends BaseFragment {
+         frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+ 
+         listView.setOnItemClickListener((view, position) -> {
+-            if (position < ICONS.length) {
+-                LauncherIconController.setIcon(ICONS[position]);
+-                adapter.notifyItemRangeChanged(0, ICONS.length);
++            if (position < icons().length) {
++                LauncherIconController.setIcon(icons()[position]);
++                adapter.notifyItemRangeChanged(0, icons().length);
+             }
+         });
+         return fragmentView;
+@@ -192,17 +205,17 @@ public class CookiegramIconsActivity extends BaseFragment {
+ 
+         @Override
+         public int getItemCount() {
+-            return ICONS.length + 1;
++            return icons().length + 1;
+         }
+ 
+         @Override
+         public boolean isEnabled(RecyclerView.ViewHolder holder) {
+-            return holder.getAdapterPosition() < ICONS.length;
++            return holder.getAdapterPosition() < icons().length;
+         }
+ 
+         @Override
+         public int getItemViewType(int position) {
+-            return position < ICONS.length ? 0 : 1;
++            return position < icons().length ? 0 : 1;
+         }
+ 
+         @Override
+@@ -215,8 +228,8 @@ public class CookiegramIconsActivity extends BaseFragment {
+         @Override
+         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+             if (holder.getItemViewType() == 0) {
+-                LauncherIconController.LauncherIcon icon = ICONS[position];
+-                ((IconCell) holder.itemView).set(icon, LauncherIconController.isEnabled(icon), position < ICONS.length - 1);
++                LauncherIconController.LauncherIcon icon = icons()[position];
++                ((IconCell) holder.itemView).set(icon, LauncherIconController.isEnabled(icon), position < icons().length - 1);
+             } else {
+                 ((TextInfoPrivacyCell) holder.itemView).setText(LocaleController.getString(R.string.CgIconHint));
+             }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java
+index 22c56a5..1dacc97 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java
+@@ -3901,9 +3901,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
+                         }
+                     } else if (onlySelect || folderId != 0 || communityId != 0) {
+                         finishFragment();
++                    } else if (menuDrawable != null && LaunchActivity.instance != null && LaunchActivity.instance.drawerLayoutContainer != null) {
++                        LaunchActivity.instance.drawerLayoutContainer.openDrawer(false);
+                     }
+-                } else if (menuDrawable != null && LaunchActivity.instance != null && LaunchActivity.instance.drawerLayoutContainer != null) {
+-                    LaunchActivity.instance.drawerLayoutContainer.openDrawer(false);
+                 } else if (id == 1) {
+                     if (getParentActivity() == null) {
+                         return;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LauncherIconController.java b/TMessagesProj/src/main/java/org/telegram/ui/LauncherIconController.java
+index 0962044..55a7075 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LauncherIconController.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LauncherIconController.java
+@@ -37,6 +37,7 @@ public class LauncherIconController {
+         DEFAULT("DefaultIcon", R.drawable.icon_background, R.mipmap.icon_foreground, R.string.AppIconDefault),
+         COOKIE("CookieIcon", R.drawable.icon_orange_background, R.mipmap.icon_cookie_foreground, R.string.CgIconCookie),
+         PLANE("PlaneIcon", R.drawable.icon_orange_background, R.mipmap.icon_plane_foreground, R.string.CgIconPlane),
++        MEGATRON("MegatronIcon", R.drawable.icon_megatron_background, R.mipmap.icon_megatron_foreground, R.string.CgIconMegatron),
+         VINTAGE("VintageIcon", R.drawable.icon_6_background_sa, R.mipmap.icon_6_foreground_sa, R.string.AppIconVintage),
+         AQUA("AquaIcon", R.drawable.icon_4_background_sa, R.mipmap.icon_foreground_sa, R.string.AppIconAqua),
+         PREMIUM("PremiumIcon", R.drawable.icon_3_background_sa, R.mipmap.icon_3_foreground_sa, R.string.AppIconPremium, true),
+diff --git a/TMessagesProj/src/main/java/org/telegram/utils/settings/SharedSettings.java b/TMessagesProj/src/main/java/org/telegram/utils/settings/SharedSettings.java
+index 5503235..6be2d4e 100644
+--- a/TMessagesProj/src/main/java/org/telegram/utils/settings/SharedSettings.java
++++ b/TMessagesProj/src/main/java/org/telegram/utils/settings/SharedSettings.java
+@@ -52,6 +52,16 @@ public final class SharedSettings {
+             BooleanSetting.of("md3_player", true);
+     public static final BooleanSetting md3Fab =
+             BooleanSetting.of("md3_fab", true);
++    public static final BooleanSetting md3Switches =
++            BooleanSetting.of("md3_switches", true);
++
++    /** "128*8=" in the input field turns into "128*8=1024" */
++    public static final BooleanSetting calcInInput =
++            BooleanSetting.of("calc_in_input", true);
++
++    /** easter egg: tap the version in Cookiegram settings 7 times */
++    public static final BooleanSetting megatronUnlocked =
++            BooleanSetting.of("megatron_unlocked", false);
+ 
+     /** true if the given Material 3 part is on (master switch AND the part itself). */
+     public static boolean md3(BooleanSetting part) {
+diff --git a/TMessagesProj/src/main/res/values-ru/strings.xml b/TMessagesProj/src/main/res/values-ru/strings.xml
+index fe887da..410f7e5 100644
+--- a/TMessagesProj/src/main/res/values-ru/strings.xml
++++ b/TMessagesProj/src/main/res/values-ru/strings.xml
+@@ -293,4 +293,12 @@
+     <string name="CgIconCookie">Печенька</string>
+     <string name="CgIconPlane">Самолётик</string>
+     <string name="CgIconHint">Лаунчеру может понадобиться несколько секунд, чтобы обновить иконку.</string>
++    <string name="CgMd3Switch">Стиль переключателей</string>
++    <string name="CgChats">Чаты</string>
++    <string name="CgCalc">Вычисления в поле ввода</string>
++    <string name="CgCalcInfo">Напишите, например, 128*8= — результат появится сразу после знака равенства.</string>
++    <string name="CgIconMegatron">Мегатрон</string>
++    <string name="CgMegatronUnlocked">Режим «Мегатрон» разблокирован! Новая иконка: Внешний вид → Иконка приложения.</string>
++    <string name="CgMegatronAlready">Мегатрон уже у вас. Загляните в настройки иконки.</string>
++    <string name="CgMegatronLeft">Почти… (%1$d)</string>
+ </resources>
+\ No newline at end of file
+diff --git a/TMessagesProj/src/main/res/values/strings.xml b/TMessagesProj/src/main/res/values/strings.xml
+index 2bf6d06..9700e8f 100644
+--- a/TMessagesProj/src/main/res/values/strings.xml
++++ b/TMessagesProj/src/main/res/values/strings.xml
+@@ -11659,4 +11659,12 @@
+     <string name="CgIconCookie">Cookie</string>
+     <string name="CgIconPlane">Plane</string>
+     <string name="CgIconHint">The launcher may take a few seconds to update the icon.</string>
++    <string name="CgMd3Switch">Switch style</string>
++    <string name="CgChats">Chats</string>
++    <string name="CgCalc">Calculations in the input field</string>
++    <string name="CgCalcInfo">Type e.g. 128*8= and the result appears right after the equals sign.</string>
++    <string name="CgIconMegatron">Megatron</string>
++    <string name="CgMegatronUnlocked">Megatron mode unlocked! New icon: Appearance → App icon.</string>
++    <string name="CgMegatronAlready">Megatron is already yours. Check the app icon settings.</string>
++    <string name="CgMegatronLeft">Almost there… (%1$d)</string>
+ </resources>
+diff --git a/upd.json b/upd.json
+index d78e50b..3613626 100644
+--- a/upd.json
++++ b/upd.json
+@@ -1,5 +1,5 @@
+ {
+-  "version": "13.1.1",
++  "version": "1.5",
+   "link": "",
+   "changelog": ""
+ }

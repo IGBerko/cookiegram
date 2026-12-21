@@ -1,0 +1,679 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java
+index 0c3fe7b..5d554fc 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/CookiegramSettingsActivity.java
+@@ -1,95 +1,99 @@
+ package org.telegram.ui;
+ 
+-import android.animation.Animator;
+-import android.animation.AnimatorListenerAdapter;
+-import android.animation.ArgbEvaluator;
+-import android.animation.ValueAnimator;
+ import android.content.Context;
++import android.content.pm.PackageInfo;
++import android.graphics.Outline;
++import android.graphics.drawable.Drawable;
++import android.os.Build;
++import android.util.TypedValue;
++import android.view.Gravity;
+ import android.view.View;
+ import android.view.ViewGroup;
++import android.view.ViewOutlineProvider;
+ import android.widget.FrameLayout;
++import android.widget.ImageView;
++import android.widget.LinearLayout;
++import android.widget.TextView;
+ 
+-import androidx.core.graphics.ColorUtils;
+ import androidx.recyclerview.widget.LinearLayoutManager;
+ import androidx.recyclerview.widget.RecyclerView;
+ 
+ import org.telegram.messenger.AndroidUtilities;
++import org.telegram.messenger.BuildVars;
+ import org.telegram.messenger.LocaleController;
+ import org.telegram.messenger.R;
+-import org.telegram.utils.settings.SharedSettings;
+-import org.telegram.ui.ActionBar.ActionBar;
++import org.telegram.messenger.browser.Browser;
+ import org.telegram.ui.ActionBar.BackDrawable;
+ import org.telegram.ui.ActionBar.BaseFragment;
+ import org.telegram.ui.ActionBar.Theme;
++import org.telegram.ui.ActionBar.ActionBar;
+ import org.telegram.ui.Cells.HeaderCell;
++import org.telegram.ui.Cells.ShadowSectionCell;
+ import org.telegram.ui.Cells.TextCell;
+-import org.telegram.ui.Cells.TextCheckCell;
+-import org.telegram.ui.Cells.TextInfoPrivacyCell;
+ import org.telegram.ui.Components.LayoutHelper;
+ import org.telegram.ui.Components.RecyclerListView;
+ 
+ import java.util.Locale;
+ 
++/**
++ * Cookiegram settings hub: app header (icon, name, version), categories and links.
++ */
+ public class CookiegramSettingsActivity extends BaseFragment {
+ 
+-    private static final int VIEW_HEADER = 0, VIEW_CHECK = 1, VIEW_INFO = 2, VIEW_TEXT = 3;
++    private static final String CHANNEL_URL = "https://t.me/cookiegramofficial";
++    private static final String CHANNEL_HANDLE = "@cookiegramofficial";
++    private static final String CHAT_URL = "https://t.me/+0Y31EvtwEm9lZGJi";
++
++    private static final int VIEW_PROFILE = 0, VIEW_HEADER = 1, VIEW_TEXT = 2, VIEW_SHADOW = 3;
+ 
+     private RecyclerListView listView;
+-    private LinearLayoutManager layoutManager;
+ 
+     private int rowCount;
+-    private int designHeaderRow;
+-    private int toggleDesignRow;
+-    private int designInfoRow;
+-    private int menuHeaderRow;
+-    private int menuOrderRow;
+-    private int menuInfoRow;
++    private int profileRow;
++    private int profileShadowRow;
++    private int categoriesHeaderRow;
++    private int appearanceRow;
++    private int categoriesShadowRow;
++    private int linksHeaderRow;
++    private int channelRow;
++    private int chatRow;
++    private int linksShadowRow;
+ 
+-    private final String highlightKey;
++    // deep link (t.me/cookiesettings?design/...) that belongs to a sub page: opened once the hub is on screen
++    private String pendingKey;
+ 
+     public CookiegramSettingsActivity() {
+         this(null);
+     }
+ 
+     public CookiegramSettingsActivity(String highlightKey) {
+-        this.highlightKey = highlightKey;
++        if (highlightKey != null) {
++            String key = highlightKey.toLowerCase(Locale.ROOT);
++            if (key.startsWith("design") || key.startsWith("menu")) {
++                pendingKey = highlightKey;
++            }
++        }
+     }
+ 
+     @Override
+     public boolean onFragmentCreate() {
+         rowCount = 0;
+-        designHeaderRow = rowCount++;
+-        toggleDesignRow = rowCount++;
+-        designInfoRow = rowCount++;
+-        menuHeaderRow = rowCount++;
+-        menuOrderRow = rowCount++;
+-        menuInfoRow = rowCount++;
++        profileRow = rowCount++;
++        profileShadowRow = rowCount++;
++        categoriesHeaderRow = rowCount++;
++        appearanceRow = rowCount++;
++        categoriesShadowRow = rowCount++;
++        linksHeaderRow = rowCount++;
++        channelRow = rowCount++;
++        chatRow = rowCount++;
++        linksShadowRow = rowCount++;
+         return super.onFragmentCreate();
+     }
+ 
+-    // Новая настройка: добавь строку выше и case здесь.
+-    private int rowForKey(String key) {
+-        if (key == null) {
+-            return -1;
+-        }
+-        switch (key.toLowerCase(Locale.ROOT)) {
+-            case "design":
+-                return designHeaderRow;
+-            case "design/toggledesign":
+-                return toggleDesignRow;
+-            case "menu":
+-                return menuHeaderRow;
+-            case "menu/order":
+-                return menuOrderRow;
+-        }
+-        return -1;
+-    }
+-
+     @Override
+     public View createView(Context context) {
+         actionBar.setBackButtonDrawable(new BackDrawable(false));
+-        actionBar.setAllowOverlayTitle(true);
+-        actionBar.setTitle("Cookiegram");
++        actionBar.setAllowOverlayTitle(false);
+         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+             @Override
+             public void onItemClick(int id) {
+@@ -105,57 +109,84 @@ public class CookiegramSettingsActivity extends BaseFragment {
+ 
+         listView = new RecyclerListView(context);
+         listView.setVerticalScrollBarEnabled(false);
+-        listView.setLayoutManager(layoutManager = new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
++        listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
+         listView.setAdapter(new ListAdapter(context));
+         actionBar.setAdaptiveBackground(listView);
+         frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+ 
+         listView.setOnItemClickListener((view, position) -> {
+-            if (position == toggleDesignRow) {
+-                boolean value = SharedSettings.oldDesign.toggle();
+-                ((TextCheckCell) view).setChecked(value);
+-            } else if (position == menuOrderRow) {
+-                presentFragment(new CookiegramMenuOrderActivity());
++            if (position == appearanceRow) {
++                presentFragment(new CookiegramAppearanceActivity());
++            } else if (position == channelRow) {
++                Browser.openUrl(context, CHANNEL_URL);
++            } else if (position == chatRow) {
++                Browser.openUrl(context, CHAT_URL);
+             }
+         });
++        return fragmentView;
++    }
+ 
+-        final int target = rowForKey(highlightKey);
+-        if (target >= 0) {
+-            AndroidUtilities.runOnUIThread(() -> {
+-                if (listView == null) {
+-                    return;
+-                }
+-                layoutManager.scrollToPositionWithOffset(target, AndroidUtilities.dp(120));
+-                AndroidUtilities.runOnUIThread(() -> flashRow(target), 150);
+-            }, 300);
++    @Override
++    public void onTransitionAnimationEnd(boolean isOpen, boolean backward) {
++        super.onTransitionAnimationEnd(isOpen, backward);
++        if (isOpen && !backward && pendingKey != null) {
++            String key = pendingKey;
++            pendingKey = null;
++            presentFragment(new CookiegramAppearanceActivity(key));
+         }
+-        return fragmentView;
+     }
+ 
+-    private void flashRow(int position) {
+-        if (listView == null) {
+-            return;
++    private static String getVersionText(Context context) {
++        try {
++            PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
++            long code = Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
++            return info.versionName + " (" + code + ")";
++        } catch (Throwable ignore) {
++            return BuildVars.BUILD_VERSION_STRING;
+         }
+-        RecyclerView.ViewHolder holder = listView.findViewHolderForAdapterPosition(position);
+-        if (holder == null) {
+-            return;
++    }
++
++    private static class ProfileView extends LinearLayout {
++
++        ProfileView(Context context) {
++            super(context);
++            setOrientation(VERTICAL);
++            setGravity(Gravity.CENTER_HORIZONTAL);
++            setPadding(0, AndroidUtilities.dp(16), 0, AndroidUtilities.dp(20));
++            setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
++
++            ImageView icon = new ImageView(context);
++            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
++            Drawable appIcon = context.getPackageManager().getApplicationIcon(context.getApplicationInfo());
++            icon.setImageDrawable(appIcon);
++            icon.setOutlineProvider(new ViewOutlineProvider() {
++                @Override
++                public void getOutline(View view, Outline outline) {
++                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), AndroidUtilities.dp(22));
++                }
++            });
++            icon.setClipToOutline(true);
++            addView(icon, LayoutHelper.createLinear(88, 88, Gravity.CENTER_HORIZONTAL));
++
++            TextView name = new TextView(context);
++            name.setText(LocaleController.getString(R.string.AppName));
++            name.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
++            name.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 22);
++            name.setTypeface(AndroidUtilities.bold());
++            name.setGravity(Gravity.CENTER);
++            addView(name, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 12, 0, 0));
++
++            TextView version = new TextView(context);
++            version.setText(getVersionText(context));
++            version.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2));
++            version.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
++            version.setGravity(Gravity.CENTER);
++            addView(version, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 2, 0, 0));
+         }
+-        final View view = holder.itemView;
+-        final int base = Theme.getColor(Theme.key_windowBackgroundWhite);
+-        final int accent = ColorUtils.blendARGB(base, Theme.getColor(Theme.key_windowBackgroundWhiteBlueHeader), 0.25f);
+-        ValueAnimator animator = ValueAnimator.ofObject(new ArgbEvaluator(), base, accent, base, accent, base);
+-        animator.setDuration(1600);
+-        animator.addUpdateListener(a -> view.setBackgroundColor((int) a.getAnimatedValue()));
+-        animator.addListener(new AnimatorListenerAdapter() {
+-            @Override
+-            public void onAnimationEnd(Animator animation) {
+-                view.setBackgroundColor(base);
+-            }
+-        });
+-        animator.start();
+     }
+ 
+     private class ListAdapter extends RecyclerListView.SelectionAdapter {
++
+         private final Context context;
+ 
+         ListAdapter(Context context) {
+@@ -170,28 +201,39 @@ public class CookiegramSettingsActivity extends BaseFragment {
+         @Override
+         public boolean isEnabled(RecyclerView.ViewHolder holder) {
+             int position = holder.getAdapterPosition();
+-            return position == toggleDesignRow || position == menuOrderRow;
++            return position == appearanceRow || position == channelRow || position == chatRow;
++        }
++
++        @Override
++        public int getItemViewType(int position) {
++            if (position == profileRow) {
++                return VIEW_PROFILE;
++            } else if (position == categoriesHeaderRow || position == linksHeaderRow) {
++                return VIEW_HEADER;
++            } else if (position == profileShadowRow || position == categoriesShadowRow || position == linksShadowRow) {
++                return VIEW_SHADOW;
++            }
++            return VIEW_TEXT;
+         }
+ 
+         @Override
+         public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
+             View view;
+             switch (viewType) {
++                case VIEW_PROFILE:
++                    view = new ProfileView(context);
++                    break;
+                 case VIEW_HEADER:
+                     view = new HeaderCell(context);
+                     view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                     break;
+-                case VIEW_CHECK:
+-                    view = new TextCheckCell(context);
+-                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
++                case VIEW_SHADOW:
++                    view = new ShadowSectionCell(context);
+                     break;
+-                case VIEW_TEXT:
++                default:
+                     view = new TextCell(context);
+                     view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                     break;
+-                default:
+-                    view = new TextInfoPrivacyCell(context);
+-                    break;
+             }
+             view.setLayoutParams(new RecyclerView.LayoutParams(RecyclerView.LayoutParams.MATCH_PARENT, RecyclerView.LayoutParams.WRAP_CONTENT));
+             return new RecyclerListView.Holder(view);
+@@ -201,30 +243,22 @@ public class CookiegramSettingsActivity extends BaseFragment {
+         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+             switch (holder.getItemViewType()) {
+                 case VIEW_HEADER:
+-                    ((HeaderCell) holder.itemView).setText(position == menuHeaderRow ? LocaleController.getString(R.string.CgMenuHeader) : "Дизайн");
++                    ((HeaderCell) holder.itemView).setText(LocaleController.getString(position == categoriesHeaderRow ? R.string.CgCategories : R.string.CgLinks));
+                     break;
+-                case VIEW_TEXT:
+-                    ((TextCell) holder.itemView).setTextAndIcon(LocaleController.getString(R.string.CgMenuNavigation), R.drawable.msg_reorder, false);
+-                    break;
+-                case VIEW_CHECK:
+-                    ((TextCheckCell) holder.itemView).setTextAndCheck("Старый дизайн", SharedSettings.oldDesign.get(), false);
++                case VIEW_TEXT: {
++                    TextCell cell = (TextCell) holder.itemView;
++                    if (position == appearanceRow) {
++                        cell.setTextAndIcon(LocaleController.getString(R.string.CgAppearance), R.drawable.msg_theme, false);
++                    } else if (position == channelRow) {
++                        cell.setTextAndValueAndIcon(LocaleController.getString(R.string.CgLinkChannel), CHANNEL_HANDLE, R.drawable.msg_channel, true);
++                    } else if (position == chatRow) {
++                        cell.setTextAndValueAndIcon(LocaleController.getString(R.string.CgLinkChat), LocaleController.getString(R.string.CgLinkJoin), R.drawable.msg_groups, false);
++                    }
+                     break;
++                }
+                 default:
+-                    ((TextInfoPrivacyCell) holder.itemView).setText(position == menuInfoRow ? LocaleController.getString(R.string.CgMenuNavigationInfo) : "Без нижней панели, с боковым меню.");
+                     break;
+             }
+         }
+-
+-        @Override
+-        public int getItemViewType(int position) {
+-            if (position == designHeaderRow || position == menuHeaderRow) {
+-                return VIEW_HEADER;
+-            } else if (position == toggleDesignRow) {
+-                return VIEW_CHECK;
+-            } else if (position == menuOrderRow) {
+-                return VIEW_TEXT;
+-            }
+-            return VIEW_INFO;
+-        }
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Adapters/DrawerLayoutAdapter.java b/TMessagesProj/src/main/java/org/telegram/ui/Adapters/DrawerLayoutAdapter.java
+index 943c603..900d200 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Adapters/DrawerLayoutAdapter.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Adapters/DrawerLayoutAdapter.java
+@@ -47,6 +47,7 @@ import java.util.ArrayList;
+ import java.util.Collections;
+ 
+ public class DrawerLayoutAdapter extends RecyclerListView.SelectionAdapter {
++    private DrawerActionCell archiveCell;
+ 
+     private Context mContext;
+     private DrawerLayoutContainer mDrawerLayoutContainer;
+@@ -178,7 +179,14 @@ public class DrawerLayoutAdapter extends RecyclerListView.SelectionAdapter {
+                 }
+                 items.get(position).bind(drawerActionCell);
+                 drawerActionCell.setPadding(0, 0, 0, 0);
+-                drawerActionCell.setBadge(items.get(position).id == 21 ? MessagesStorage.getInstance(UserConfig.selectedAccount).getArchiveUnreadCount() : 0);
++                drawerActionCell.setAlpha(1f);
++                final boolean isArchive = items.get(position).id == 21;
++                if (isArchive) {
++                    archiveCell = drawerActionCell;
++                } else if (archiveCell == drawerActionCell) {
++                    archiveCell = null;
++                }
++                drawerActionCell.setBadge(isArchive ? MessagesStorage.getInstance(UserConfig.selectedAccount).getArchiveUnreadCount() : 0);
+                 break;
+             }
+             case 4: {
+@@ -301,18 +309,10 @@ public class DrawerLayoutAdapter extends RecyclerListView.SelectionAdapter {
+         }
+     }
+ 
+-    /** Updates only the archive row (unread counter), without rebuilding the whole menu. */
++    /** Updates only the unread counter of the archive row; no adapter notification, so no item animation. */
+     public void updateArchiveBadge() {
+-        for (int i = 0; i < items.size(); i++) {
+-            Item item = items.get(i);
+-            if (item != null && item.id == 21) {
+-                int position = i + 2;
+-                if (accountsShown) {
+-                    position += getAccountRowsCount();
+-                }
+-                notifyItemChanged(position);
+-                return;
+-            }
++        if (archiveCell != null) {
++            archiveCell.setBadge(MessagesStorage.getInstance(UserConfig.selectedAccount).getArchiveUnreadCount());
+         }
+     }
+ 
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/CookiegramAppearanceActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/CookiegramAppearanceActivity.java
+new file mode 100644
+index 0000000..9be5696
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/CookiegramAppearanceActivity.java
+@@ -0,0 +1,230 @@
++package org.telegram.ui;
++
++import android.animation.Animator;
++import android.animation.AnimatorListenerAdapter;
++import android.animation.ArgbEvaluator;
++import android.animation.ValueAnimator;
++import android.content.Context;
++import android.view.View;
++import android.view.ViewGroup;
++import android.widget.FrameLayout;
++
++import androidx.core.graphics.ColorUtils;
++import androidx.recyclerview.widget.LinearLayoutManager;
++import androidx.recyclerview.widget.RecyclerView;
++
++import org.telegram.messenger.AndroidUtilities;
++import org.telegram.messenger.LocaleController;
++import org.telegram.messenger.R;
++import org.telegram.utils.settings.SharedSettings;
++import org.telegram.ui.ActionBar.ActionBar;
++import org.telegram.ui.ActionBar.BackDrawable;
++import org.telegram.ui.ActionBar.BaseFragment;
++import org.telegram.ui.ActionBar.Theme;
++import org.telegram.ui.Cells.HeaderCell;
++import org.telegram.ui.Cells.TextCell;
++import org.telegram.ui.Cells.TextCheckCell;
++import org.telegram.ui.Cells.TextInfoPrivacyCell;
++import org.telegram.ui.Components.LayoutHelper;
++import org.telegram.ui.Components.RecyclerListView;
++
++import java.util.Locale;
++
++public class CookiegramAppearanceActivity extends BaseFragment {
++
++    private static final int VIEW_HEADER = 0, VIEW_CHECK = 1, VIEW_INFO = 2, VIEW_TEXT = 3;
++
++    private RecyclerListView listView;
++    private LinearLayoutManager layoutManager;
++
++    private int rowCount;
++    private int designHeaderRow;
++    private int toggleDesignRow;
++    private int designInfoRow;
++    private int menuHeaderRow;
++    private int menuOrderRow;
++    private int menuInfoRow;
++
++    private final String highlightKey;
++
++    public CookiegramAppearanceActivity() {
++        this(null);
++    }
++
++    public CookiegramAppearanceActivity(String highlightKey) {
++        this.highlightKey = highlightKey;
++    }
++
++    @Override
++    public boolean onFragmentCreate() {
++        rowCount = 0;
++        designHeaderRow = rowCount++;
++        toggleDesignRow = rowCount++;
++        designInfoRow = rowCount++;
++        menuHeaderRow = rowCount++;
++        menuOrderRow = rowCount++;
++        menuInfoRow = rowCount++;
++        return super.onFragmentCreate();
++    }
++
++    // Новая настройка: добавь строку выше и case здесь.
++    private int rowForKey(String key) {
++        if (key == null) {
++            return -1;
++        }
++        switch (key.toLowerCase(Locale.ROOT)) {
++            case "design":
++                return designHeaderRow;
++            case "design/toggledesign":
++                return toggleDesignRow;
++            case "menu":
++                return menuHeaderRow;
++            case "menu/order":
++                return menuOrderRow;
++        }
++        return -1;
++    }
++
++    @Override
++    public View createView(Context context) {
++        actionBar.setBackButtonDrawable(new BackDrawable(false));
++        actionBar.setAllowOverlayTitle(true);
++        actionBar.setTitle(LocaleController.getString(R.string.CgAppearance));
++        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
++            @Override
++            public void onItemClick(int id) {
++                if (id == -1) {
++                    finishFragment();
++                }
++            }
++        });
++
++        fragmentView = new FrameLayout(context);
++        fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
++        FrameLayout frameLayout = (FrameLayout) fragmentView;
++
++        listView = new RecyclerListView(context);
++        listView.setVerticalScrollBarEnabled(false);
++        listView.setLayoutManager(layoutManager = new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
++        listView.setAdapter(new ListAdapter(context));
++        actionBar.setAdaptiveBackground(listView);
++        frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
++
++        listView.setOnItemClickListener((view, position) -> {
++            if (position == toggleDesignRow) {
++                boolean value = SharedSettings.oldDesign.toggle();
++                ((TextCheckCell) view).setChecked(value);
++            } else if (position == menuOrderRow) {
++                presentFragment(new CookiegramMenuOrderActivity());
++            }
++        });
++
++        final int target = rowForKey(highlightKey);
++        if (target >= 0) {
++            AndroidUtilities.runOnUIThread(() -> {
++                if (listView == null) {
++                    return;
++                }
++                layoutManager.scrollToPositionWithOffset(target, AndroidUtilities.dp(120));
++                AndroidUtilities.runOnUIThread(() -> flashRow(target), 150);
++            }, 300);
++        }
++        return fragmentView;
++    }
++
++    private void flashRow(int position) {
++        if (listView == null) {
++            return;
++        }
++        RecyclerView.ViewHolder holder = listView.findViewHolderForAdapterPosition(position);
++        if (holder == null) {
++            return;
++        }
++        final View view = holder.itemView;
++        final int base = Theme.getColor(Theme.key_windowBackgroundWhite);
++        final int accent = ColorUtils.blendARGB(base, Theme.getColor(Theme.key_windowBackgroundWhiteBlueHeader), 0.25f);
++        ValueAnimator animator = ValueAnimator.ofObject(new ArgbEvaluator(), base, accent, base, accent, base);
++        animator.setDuration(1600);
++        animator.addUpdateListener(a -> view.setBackgroundColor((int) a.getAnimatedValue()));
++        animator.addListener(new AnimatorListenerAdapter() {
++            @Override
++            public void onAnimationEnd(Animator animation) {
++                view.setBackgroundColor(base);
++            }
++        });
++        animator.start();
++    }
++
++    private class ListAdapter extends RecyclerListView.SelectionAdapter {
++        private final Context context;
++
++        ListAdapter(Context context) {
++            this.context = context;
++        }
++
++        @Override
++        public int getItemCount() {
++            return rowCount;
++        }
++
++        @Override
++        public boolean isEnabled(RecyclerView.ViewHolder holder) {
++            int position = holder.getAdapterPosition();
++            return position == toggleDesignRow || position == menuOrderRow;
++        }
++
++        @Override
++        public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
++            View view;
++            switch (viewType) {
++                case VIEW_HEADER:
++                    view = new HeaderCell(context);
++                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
++                    break;
++                case VIEW_CHECK:
++                    view = new TextCheckCell(context);
++                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
++                    break;
++                case VIEW_TEXT:
++                    view = new TextCell(context);
++                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
++                    break;
++                default:
++                    view = new TextInfoPrivacyCell(context);
++                    break;
++            }
++            view.setLayoutParams(new RecyclerView.LayoutParams(RecyclerView.LayoutParams.MATCH_PARENT, RecyclerView.LayoutParams.WRAP_CONTENT));
++            return new RecyclerListView.Holder(view);
++        }
++
++        @Override
++        public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
++            switch (holder.getItemViewType()) {
++                case VIEW_HEADER:
++                    ((HeaderCell) holder.itemView).setText(position == menuHeaderRow ? LocaleController.getString(R.string.CgMenuHeader) : "Дизайн");
++                    break;
++                case VIEW_TEXT:
++                    ((TextCell) holder.itemView).setTextAndIcon(LocaleController.getString(R.string.CgMenuNavigation), R.drawable.msg_reorder, false);
++                    break;
++                case VIEW_CHECK:
++                    ((TextCheckCell) holder.itemView).setTextAndCheck("Старый дизайн", SharedSettings.oldDesign.get(), false);
++                    break;
++                default:
++                    ((TextInfoPrivacyCell) holder.itemView).setText(position == menuInfoRow ? LocaleController.getString(R.string.CgMenuNavigationInfo) : "Без нижней панели, с боковым меню.");
++                    break;
++            }
++        }
++
++        @Override
++        public int getItemViewType(int position) {
++            if (position == designHeaderRow || position == menuHeaderRow) {
++                return VIEW_HEADER;
++            } else if (position == toggleDesignRow) {
++                return VIEW_CHECK;
++            } else if (position == menuOrderRow) {
++                return VIEW_TEXT;
++            }
++            return VIEW_INFO;
++        }
++    }
++}
+\ No newline at end of file
+diff --git a/TMessagesProj/src/main/res/values-ru/strings.xml b/TMessagesProj/src/main/res/values-ru/strings.xml
+index 9aecb3b..5d32d92 100644
+--- a/TMessagesProj/src/main/res/values-ru/strings.xml
++++ b/TMessagesProj/src/main/res/values-ru/strings.xml
+@@ -272,4 +272,10 @@
+     <string name="CgMenuReset">Сбросить по умолчанию</string>
+     <string name="CgMenuDivider">Разделитель</string>
+     <string name="CgMenuHint">Нажмите, чтобы скрыть или показать пункт, удерживайте для изменения порядка. Нажмите на разделитель, чтобы удалить его.</string>
++    <string name="CgAppearance">Внешний вид</string>
++    <string name="CgCategories">Категории</string>
++    <string name="CgLinks">Ссылки</string>
++    <string name="CgLinkChannel">Канал</string>
++    <string name="CgLinkChat">Чат</string>
++    <string name="CgLinkJoin">Присоединиться</string>
+ </resources>
+\ No newline at end of file
+diff --git a/TMessagesProj/src/main/res/values/strings.xml b/TMessagesProj/src/main/res/values/strings.xml
+index 759c2c7..4e33f8e 100644
+--- a/TMessagesProj/src/main/res/values/strings.xml
++++ b/TMessagesProj/src/main/res/values/strings.xml
+@@ -11638,4 +11638,10 @@
+     <string name="CgMenuReset">Reset to default</string>
+     <string name="CgMenuDivider">Divider</string>
+     <string name="CgMenuHint">Tap an item to hide or show it, hold and drag to change the order. Tap a divider to remove it.</string>
++    <string name="CgAppearance">Appearance</string>
++    <string name="CgCategories">Categories</string>
++    <string name="CgLinks">Links</string>
++    <string name="CgLinkChannel">Channel</string>
++    <string name="CgLinkChat">Chat</string>
++    <string name="CgLinkJoin">Join</string>
+ </resources>

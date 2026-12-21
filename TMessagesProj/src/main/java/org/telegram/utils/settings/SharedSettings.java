@@ -38,6 +38,10 @@ public final class SharedSettings {
 
     public static final BooleanSetting oldDesign =
             BooleanSetting.of("old_design", true);
+    /** Comss DNS (DNS-over-HTTPS) for the in-app browser and web views */
+    public static final BooleanSetting comssDns =
+            BooleanSetting.of("comss_dns", true);
+
 
     /** Side menu items order/visibility, see CookiegramDrawerConfig. null = default. */
     public static final StringSetting drawerItems =
